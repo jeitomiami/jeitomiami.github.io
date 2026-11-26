@@ -17,7 +17,7 @@
   /* ==========================================================================
      1. CONSTANTES Y ESTADO
      ========================================================================== */
-  const APP_VERSION = "1.6.0";
+  const APP_VERSION = "1.6.1";
 
   // Seguridad de la sesión
   const PASSWORD_MIN = 8;                       // largo mínimo de contraseña
@@ -2050,6 +2050,8 @@
   function hhmmMiami(iso) { if (!iso) return ""; return new Date(iso).toLocaleTimeString("es-AR", { timeZone: MIAMI_TZ, hour: "2-digit", minute: "2-digit", hour12: false }); }
   function dmMiami(iso) { if (!iso) return ""; const p = new Intl.DateTimeFormat("en-CA", { timeZone: MIAMI_TZ, month: "2-digit", day: "2-digit" }).formatToParts(new Date(iso)); const g = t => (p.find(x => x.type === t) || {}).value; return g("day") + "/" + g("month"); }
   function cap1(t) { t = String(t || ""); return t.charAt(0).toUpperCase() + t.slice(1); }
+  // último día real del mes ("2026-11" → "2026-11-30"): la base rechaza fechas que no existen
+  function monthEnd(ym) { const [y, m] = ym.split("-").map(Number); return ym + "-" + pad(new Date(y, m, 0).getDate()); }
   function dayLong(ymd) { const d = new Date(ymd + "T12:00:00"); return DIAS[d.getDay()] + " " + fmtDate(ymd); }
   const JOB_ST = { pendiente: "Asignado", visto: "Visto por el chofer", en_camino: "En camino", a_bordo: "Pasajeros a bordo", terminado: "Terminado" };
   const EXP_CAT = { nafta: "⛽ Nafta", peaje: "🛣 Peaje", estacionamiento: "🅿 Estacionamiento", lavado: "🧽 Lavado", taller: "🔧 Taller", otro: "Otro" };
@@ -2297,7 +2299,7 @@
   /* ---------- gastos ---------- */
   async function renderExpenses() {
     const L = state.logi, c = $("#content"), ed = can("editarLogistica");
-    const ym = L.month, from = ym + "-01", to = addDays(addDays(from, 32).slice(0, 7) + "-01", -1);
+    const ym = L.month, from = ym + "-01", to = monthEnd(ym);
     let all; try { all = await db.loadExpenses(from, to); } catch (err) { c.innerHTML = logiHead() + `<div class="placeholder"><b>No se pudo cargar</b>${esc(explainError(err))}</div>`; wireLogiTabs(); return; }
     if (state.view !== "logi" || L.tab !== "exp") return;
     L.expenses = all;
@@ -2377,7 +2379,7 @@
   /* ---------- cuenta de cada chofer (mensual) ---------- */
   async function renderAccounts() {
     const L = state.logi, c = $("#content"), F = state.fleet;
-    const ym = L.month, from = ym + "-01", to = addDays(addDays(from, 32).slice(0, 7) + "-01", -1);
+    const ym = L.month, from = ym + "-01", to = monthEnd(ym);
     if (!L.acctDriver || !driverById(L.acctDriver)) L.acctDriver = (F.drivers.find(d => d.active) || F.drivers[0] || {}).id || "";
     let jobs = [], exps = [];
     try { [jobs, exps] = await Promise.all([db.loadJobs(from, to), db.loadExpenses(from, to)]); } catch (err) { c.innerHTML = logiHead() + `<div class="placeholder"><b>No se pudo cargar</b>${esc(explainError(err))}</div>`; wireLogiTabs(); return; }
@@ -2424,7 +2426,7 @@
     c.innerHTML = `<div class="empty">Cargando…</div>`;
     let month = [];
     const ym = miamiToday().slice(0, 7);
-    try { await db.loadFleet(); month = await db.loadJobs(ym + "-01", ym + "-31"); } catch (err) { c.innerHTML = `<div class="placeholder"><b>No se pudo cargar</b>${esc(explainError(err))}<br><br>¿Ya se corrió el SQL de la entrega 1.6 en Supabase?</div>`; return; }
+    try { await db.loadFleet(); month = await db.loadJobs(ym + "-01", monthEnd(ym)); } catch (err) { c.innerHTML = `<div class="placeholder"><b>No se pudo cargar</b>${esc(explainError(err))}<br><br>¿Ya se corrió el SQL de la entrega 1.6 en Supabase?</div>`; return; }
     if (state.view !== "chof") return;
     const F = state.fleet, ed = can("editarLogistica");
     const soon = [];
