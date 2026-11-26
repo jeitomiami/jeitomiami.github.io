@@ -22,9 +22,9 @@
   .prev span{font-weight:500;letter-spacing:0;opacity:.9}
   /* ---------- portada ---------- */
   .cover{position:relative;min-height:min(780px,92vh);min-height:min(780px,92svh);color:#fff;display:flex;flex-direction:column;justify-content:flex-end;padding:26px 20px 34px;overflow:hidden;text-align:center;background:var(--navy)}
-  .cover .ph{position:absolute;inset:-4%;background-size:cover;background-position:center;animation:kb 22s ease-in-out infinite alternate;will-change:transform}
-  @keyframes kb{from{transform:scale(1)}to{transform:scale(1.14) translateY(-2%)}}
-  .cover::after{content:"";position:absolute;inset:0;background:linear-gradient(180deg,rgba(0,18,46,.55) 0%,rgba(0,18,46,.15) 30%,rgba(0,30,72,.78) 62%,#001E48 100%)}
+  .cover .ph{position:absolute;left:-3%;right:-3%;top:-2%;height:70%;background-size:cover;background-position:left top;transform-origin:30% 60%;animation:kb 24s ease-in-out infinite alternate;will-change:transform}
+  @keyframes kb{from{transform:scale(1)}to{transform:scale(1.09)}}
+  .cover::after{content:"";position:absolute;inset:0;background:linear-gradient(180deg,rgba(0,18,46,.5) 0%,rgba(0,18,46,.14) 20%,rgba(0,24,60,.06) 36%,rgba(0,30,72,.74) 53%,#001E48 66%,#001E48 100%)}
   #coverIn>*{position:relative;z-index:1}
   .logo{width:170px;max-width:52%;height:auto;display:block;margin:0 auto auto;padding-top:6px}
   .wm{display:block;margin:10px auto auto;font-weight:800;letter-spacing:.14em;font-size:24px}.wm i{font-style:normal;color:var(--gold)}
@@ -349,7 +349,7 @@
     document.documentElement.lang = c.L === "pt" ? "pt-BR" : c.L;
     document.title = t.title;
     var h = preview ? '<div class="prev" id="prevBar">VISTA PREVIA <span>· así lo va a ver el cliente cuando guardes</span></div>' : "";
-    h += '<section class="cover" id="cover"><div class="ph" style="background-image:url(portada.jpg)"></div><div id="coverIn" style="display:contents">' + coverInner() + "</div></section>";
+    h += '<section class="cover" id="cover"><div class="ph" style="background-image:url(miami.jpg)"></div><div id="coverIn" style="display:contents">' + coverInner() + "</div></section>";
     if (opts.length > 1) {
       h += '<div class="opts" id="opts" role="tablist"><p>' + esc(t.choose) + '</p><div class="' + (opts.length === 2 ? "seg" : "many") + '">' + (opts.length === 2 ? '<span class="pill" id="pill" style="transform:translateX(' + sel * 100 + '%)"></span>' : "");
       opts.forEach(function (x, j) { h += '<button type="button" role="tab" aria-selected="' + (j === sel) + '" data-o="' + j + '" class="' + (j === sel ? "on" : "") + '"><b>' + esc((x.confirmed ? "✓ " : "") + c.optName(x, j)) + "</b><small>" + esc(c.money(x.total)) + "</small></button>"; });
