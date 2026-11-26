@@ -17,7 +17,7 @@
   /* ==========================================================================
      1. CONSTANTES Y ESTADO
      ========================================================================== */
-  const APP_VERSION = "1.6.1";
+  const APP_VERSION = "1.7.0";
 
   // Seguridad de la sesión
   const PASSWORD_MIN = 8;                       // largo mínimo de contraseña
@@ -1777,7 +1777,7 @@
     }).sort((a, b) => a.day.localeCompare(b.day) || (a.time || "99").localeCompare(b.time || "99"));
     const total = workTotal(W), fx = numFx(W.it.fx_brl), adj = numSigned(W.it.adjustment);
     const base = I.versions.find(v => v.id === I.baseId);
-    const data = { lang: lg, number: cl.number, name: cl.first_name || null, preview: true, options: [{
+    const data = { lang: lg, number: cl.number, name: cl.first_name || null, wa: waNumber() || null, preview: true, options: [{
       name: base && base.option_name || null, version: (I.versions[0] ? I.versions[0].version : 0) + (I.dirty || !base ? 1 : 0), confirmed: false, updated: new Date().toISOString().slice(0, 10),
       start: W.it.start_date, end: W.it.end_date, adults: Number(W.it.adults) || 0, minors: agesCount(W.it.minors_ages), note: String(W.it.client_note || "").trim() || null,
       show_prices: !!W.it.show_item_prices, hotels: W.hotels.filter(h => h.name).map(h => ({ name: h.name, from: h.date_from, to: h.date_to })), items,
@@ -2455,9 +2455,9 @@
       <form id="drForm"><div class="grid2">
         <div class="field"><label>Nombre *</label><input name="name" required value="${esc(d ? d.name : "")}" ${dis}></div>
         <div class="field"><label>Teléfono</label><input name="phone" value="${esc(d ? d.phone || "" : "")}" placeholder="+1 305…" ${dis}></div></div>
-        ${isNew ? `<div class="grid2"><div class="field"><label>Usuario para entrar *</label><input name="username" required autocomplete="off" placeholder="ej. carlos"><span class="help">Solo letras y números, sin espacios.</span></div>
-        <div class="field"><label>Contraseña *</label><input name="password" type="text" required minlength="${PASSWORD_MIN}" autocomplete="new-password" placeholder="mínimo ${PASSWORD_MIN} caracteres"><span class="help">Pasásela por WhatsApp y que la cambie al entrar.</span></div></div>` : ""}
-        <div class="grid2"><div class="field"><label>Licencia vence</label><input type="date" name="license_expires" value="${esc(d ? d.license_expires || "" : "")}" ${dis}></div>
+        ${isNew ? `<div class="grid2"><div class="field"><label>Usuario para entrar *</label><input name="username" required autocomplete="off" placeholder="ej. carlos"><span class="help">Solo letras y números, sin espacios. Distinto al de cualquier otro usuario.</span></div>
+        <div class="field"><label>Contraseña * (mínimo ${PASSWORD_MIN} caracteres)</label><input name="password" type="text" required minlength="${PASSWORD_MIN}" autocomplete="new-password" placeholder="mínimo ${PASSWORD_MIN} caracteres"><span class="help">Pasásela por WhatsApp y que la cambie al entrar.</span></div></div>` : ""}
+        <div class="grid2"><div class="field"><label>Licencia de conducir vence (opcional)</label><input type="date" name="license_expires" value="${esc(d ? d.license_expires || "" : "")}" ${dis}></div>
         <div class="field"><label>Notas internas</label><input name="notes" value="${esc(d ? d.notes || "" : "")}" ${dis}></div></div>
         <div class="acts">${ed && !isNew ? `<button type="button" class="btn ghost ${d.active ? "danger" : ""}" id="drToggle">${d.active ? "Desactivar" : "Volver a activar"}</button><span class="grow"></span>` : ""}<button type="button" class="btn" id="mCancel">${ed ? "Cancelar" : "Cerrar"}</button>${ed ? `<button class="btn primary" type="submit">${isNew ? "Crear chofer" : "Guardar"}</button>` : ""}</div></form>`);
     $("#mCancel").addEventListener("click", closeModal);
@@ -2748,6 +2748,7 @@
       } catch (err) { toast(explainError(err), "bad"); }
     });
   }
+  function waNumber() { const n = String(state.settings.whatsapp_number == null ? "" : state.settings.whatsapp_number).replace(/\D/g, ""); return n.length >= 8 && n.length <= 15 ? n : ""; }
   function renderSettingsCard() {
     const el = $("#settingsCard"); if (!el) return;
     const s = state.settings;
@@ -2756,7 +2757,14 @@
         <li><div class="grow">Moneda de cotización</div><b>${esc(s.quote_currency || "USD")}</b></li>
         <li><div class="grow">Cotización de referencia (reales por dólar)</div><b id="fxVal">${esc(s.fx_brl_usd)}</b><button class="btn sm" id="btnFx">✎</button></li>
         <li><div class="grow">Idioma al pasajero</div><b>${s.passenger_language === "pt" ? "Portugués" : esc(s.passenger_language)}</b></li>
+        <li><div class="grow">WhatsApp del botón del itinerario<small style="display:block">Con código de país, solo números. Vacío = el botón no aparece.</small></div><b id="waVal">${waNumber() ? "+" + esc(waNumber()) : "—"}</b><button class="btn sm" id="btnWa">✎</button></li>
       </ul>`;
+    $("#btnWa").addEventListener("click", async () => {
+      const v = prompt("Número de WhatsApp al que escribe el pasajero desde su itinerario (con código de país, ej. 5521972072811). Dejalo vacío para sacar el botón.", waNumber()); if (v == null) return;
+      const n = String(v).replace(/\D/g, "");
+      if (n && (n.length < 8 || n.length > 15)) return toast("Tiene que tener entre 8 y 15 números, con el código de país.", "bad");
+      try { await db.setSetting("whatsapp_number", n); renderSettingsCard(); toast(n ? "WhatsApp guardado." : "Se sacó el botón de WhatsApp.", "ok"); } catch (err) { toast(explainError(err), "bad"); }
+    });
     $("#btnFx").addEventListener("click", async () => {
       const v = prompt("Cotización de referencia (reales por dólar)", s.fx_brl_usd); if (v == null) return;
       const n = parseFloat(String(v).replace(",", ".")); if (!(n > 0)) return toast("Poné un número mayor a 0.", "bad");
