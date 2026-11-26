@@ -380,6 +380,88 @@
     .vers-t td:nth-child(6){text-align:right}
     .vers-t td:nth-child(8){text-align:right}
   }
+  /* ---- logística, choferes y flota (1.6) ---- */
+  .lg-head{align-items:flex-end}
+  .lg-tools{margin-left:auto;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+  .lg-tools input[type=date],.lg-tools input[type=month]{border:1px solid var(--line-2);border-radius:10px;padding:7px 10px;background:#fff}
+  .kpis.lg-kpis{grid-template-columns:repeat(4,1fr)}
+  .kpi.bad{background:#FDECEA;border-color:#F3C4BE} .kpi.bad b{color:var(--bad)}
+  .lg-alert{background:#FDECEA;border:1px solid #F3C4BE;color:#7F1D1D;border-radius:10px;padding:10px 14px;margin-bottom:10px;font-size:13.5px;line-height:1.5}
+  .lg-alert.warn{background:#FFF4E5;border-color:#F5D9A8;color:#7A4D00}
+  .lg-alert .btn{margin-left:6px}
+  .lg-t td{padding:10px 12px} .lg-t th{padding:10px 12px} .lg-t .r{text-align:right;white-space:nowrap}
+  .lg-t .time{font-weight:800;color:var(--navy);font-size:15px;white-space:nowrap}
+  .lg-t tr.prov td{color:#8A94A3} .lg-t tr.canc td{opacity:.55} .lg-t tr.canc td b{text-decoration:line-through}
+  .lg-t tr.dayrow td{background:#F2F5F9;font-weight:700;color:var(--navy);text-transform:capitalize;padding:7px 12px}
+  .lg-t tr.voided td{color:#9AA3AE} .lg-t tr.voided td b{text-decoration:line-through}
+  .lg-t tr.off td{opacity:.55}
+  select.s,input.s{border:1px solid var(--line-2);border-radius:8px;padding:7px 8px;background:#fff;min-width:130px;max-width:220px;font:inherit;font-size:13px;min-height:36px}
+  select.s.empty{border-color:var(--bad);background:#FDECEA;color:var(--bad);font-weight:700}
+  input.s.money{min-width:0;width:84px;text-align:right}
+  .warnline{color:var(--warn);font-size:12px;font-weight:600;margin-top:3px}
+  .warnc{color:var(--warn);font-weight:700} .bad{color:var(--bad)} .sub.bad{color:var(--bad)}
+  .tag{display:inline-block;font-size:11.5px;font-weight:700;padding:3px 9px;border-radius:999px;white-space:nowrap}
+  .t-pend{background:#FDECEA;color:var(--bad)} .t-pendiente{background:#E8F0FE;color:#1D4ED8} .t-visto{background:#EDE9FE;color:#6D28D9}
+  .t-en_camino{background:#FFF4E5;color:#9A5B00} .t-a_bordo{background:#FFF4E5;color:#9A5B00} .t-terminado{background:#E6F6EE;color:#15803D}
+  .t-prob{background:var(--bad);color:#fff} .t-prov,.t-canc{background:#F1F3F5;color:#6B7280}
+  .who{display:inline-flex;align-items:center;gap:7px}
+  .who .av{width:26px;height:26px;border-radius:50%;background:var(--gold);color:var(--navy);display:grid;place-items:center;font-weight:800;font-size:11px;flex:0 0 auto}
+  .who .av.j{background:var(--navy);color:#fff}
+  .tl{list-style:none;margin:0;padding:0;max-height:40vh;overflow:auto} .tl li{display:flex;gap:10px;padding:6px 0;font-size:13px;border-bottom:1px solid #EEF1F4} .tl li>span{color:var(--muted);min-width:82px;white-space:nowrap}
+  .lg-h4{font-size:13px;margin:16px 0 6px;color:var(--navy)}
+  .lg-total{display:flex;gap:22px;align-items:center;flex-wrap:wrap;padding:14px 18px;margin-top:14px}
+  .lg-total small{display:block;color:var(--muted);font-size:12px} .lg-total b{font-size:19px} .lg-total b.big{font-size:25px;color:var(--navy)} .lg-total i{font-style:normal;font-size:22px;color:var(--muted)}
+  .lg-total .grow{flex:1} .lg-total .sub{color:var(--muted);font-size:12px;max-width:340px}
+  .lg-svc{margin-top:4px}
+  .modal .box.wide{width:min(760px,100%)}
+  .modal .box{max-height:92vh;overflow:auto}
+  @media (max-width:900px){ .kpis.lg-kpis{grid-template-columns:1fr 1fr} .lg-tools{margin-left:0;width:100%} .lg-total{gap:12px} }
+  /* ---- panel del chofer ---- */
+  .drv{max-width:560px;margin:0 auto;min-height:100vh;background:#F6F7FA;padding-bottom:20px}
+  .drv-h{background:var(--navy);color:#fff;padding:14px 16px 18px}
+  .drv-top{display:flex;align-items:center;justify-content:space-between}
+  .drv-top img{height:40px;width:auto}
+  .drv-top button{background:transparent;border:1px solid rgba(255,255,255,.35);color:#fff;border-radius:999px;padding:6px 14px;font:inherit;font-size:13px;cursor:pointer}
+  .drv-wm{letter-spacing:.12em;font-size:18px} .drv-wm i{font-style:normal;color:var(--gold)}
+  .drv-h h1{margin:12px 0 2px;font-size:22px} .drv-h small{color:#9FB3D1}
+  .drv-tabs{display:grid;grid-template-columns:repeat(3,1fr);background:#fff;border-bottom:1px solid var(--line);position:sticky;top:0;z-index:5}
+  .drv-tabs button{background:none;border:0;border-bottom:3px solid transparent;padding:14px 6px;font:inherit;font-weight:700;font-size:14px;color:var(--muted);cursor:pointer}
+  .drv-tabs button.on{color:var(--navy);border-color:var(--gold)}
+  .drv-days{display:flex;gap:8px;padding:12px}
+  .drv-days button{flex:1;border:1.5px solid var(--line-2);background:#fff;border-radius:12px;padding:11px;font:inherit;font-weight:700;cursor:pointer;text-transform:capitalize}
+  .drv-days button.on{background:var(--navy);border-color:var(--navy);color:#fff}
+  .drv-days .drv-ref{flex:0 0 52px}
+  .drv-job{background:#fff;border:1px solid var(--line);border-radius:16px;margin:0 12px 10px;overflow:hidden}
+  .drv-job.done{opacity:.6}
+  .drv-job .h{display:flex;justify-content:space-between;align-items:center;padding:12px 14px 4px}
+  .drv-job .h .t{font-size:24px;font-weight:800;color:var(--navy)}
+  .drv-job .b{padding:2px 14px 12px}
+  .drv-job .n{font-weight:700;font-size:16px;margin-bottom:6px}
+  .drv-job .ln{display:flex;gap:8px;font-size:14.5px;padding:3px 0;color:#334155} .drv-job .ln i{font-style:normal;width:20px;text-align:center}
+  .drv-note{background:#FFF8EC;border-radius:10px;padding:8px 10px;margin-top:8px;font-size:14px}
+  .drv-chg{background:#E8F0FE;color:#1E3A8A;border-radius:10px;padding:8px 10px;margin-bottom:8px;font-size:14px;font-weight:600}
+  .drv-prob{background:#FDECEA;color:#7F1D1D;border-radius:10px;padding:8px 10px;margin-top:8px;font-size:14px}
+  .drv-job .act{display:flex;gap:8px;padding:0 14px 14px;align-items:center}
+  .drv-job .act .btn{flex:1;padding:15px 10px;font-size:15px;border-radius:12px}
+  .drv-job .act .drv-pb{flex:0 0 auto;color:var(--bad)}
+  .btn.ok{background:#1B8A5A;border-color:#1B8A5A;color:#fff}
+  .drv-mut{flex:1;color:var(--muted);font-size:13px}
+  .drv-empty{text-align:center;color:var(--muted);padding:40px 20px;font-size:15px}
+  .drv-fab{position:sticky;bottom:12px;margin:14px 12px 0;display:flex}
+  .drv-fab .btn{flex:1;padding:16px;font-size:16px;border-radius:14px;box-shadow:0 10px 24px -12px rgba(0,30,72,.45)}
+  .drv-form{padding:14px 0 0}
+  .drv-form .f{margin:0 14px 14px} .drv-form .f>label{display:block;font-size:12.5px;font-weight:700;color:var(--muted);margin-bottom:6px}
+  .drv-form input:not([type=hidden]),.drv-form select{width:100%;border:1px solid var(--line-2);border-radius:12px;padding:13px;font:inherit;font-size:16px;background:#fff}
+  .seg{display:grid;grid-template-columns:1fr 1fr;gap:6px} .seg.c3{grid-template-columns:1fr 1fr 1fr}
+  .seg button{border:1.5px solid var(--line-2);border-radius:12px;padding:12px 6px;background:#fff;font:inherit;font-weight:600;font-size:13.5px;cursor:pointer}
+  .seg button.on{border-color:var(--navy);background:#F5F8FD;color:var(--navy)}
+  .drv-fixed{border:1px solid var(--line);border-radius:12px;padding:13px;background:#fff;font-size:16px}
+  .drv-photo{display:block;border:2px dashed var(--line-2);border-radius:12px;padding:18px;text-align:center;color:var(--muted);background:#fff;cursor:pointer;font-size:15px}
+  .drv-card{background:#fff;border:1px solid var(--line);border-radius:14px;margin:0 12px 10px;padding:12px 14px}
+  .drv-card .l{display:flex;justify-content:space-between;gap:10px;padding:5px 0;font-size:14.5px} .drv-card .l.mut,.drv-card.mut{color:var(--muted);font-size:13px}
+  .drv-card .l.big{font-size:19px;font-weight:800;color:var(--navy);border-top:1px solid var(--line);margin-top:6px;padding-top:9px}
+  .drv-cap{display:block;font-size:12px;color:var(--muted);letter-spacing:.06em;margin-bottom:6px}
+  form.drv-card{display:flex;flex-direction:column;gap:8px} form.drv-card input{border:1px solid var(--line-2);border-radius:10px;padding:11px;font:inherit;font-size:16px}
 </style>
 </head>
 <body>
@@ -389,8 +471,8 @@
 <!-- Librería de Supabase (conexión a la base). Se carga antes que la app. -->
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
 <!-- Dirección y clave pública del proyecto Supabase (editar UNA vez). -->
-<script src="config.js?v=1.5.1"></script>
+<script src="config.js?v=1.6.0"></script>
 <!-- Toda la lógica del sistema. -->
-<script src="app.js?v=1.5.1"></script>
+<script src="app.js?v=1.6.0"></script>
 </body>
 </html>

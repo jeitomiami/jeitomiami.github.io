@@ -17,7 +17,7 @@
   /* ==========================================================================
      1. CONSTANTES Y ESTADO
      ========================================================================== */
-  const APP_VERSION = "1.5.1";
+  const APP_VERSION = "1.6.0";
 
   // Seguridad de la sesión
   const PASSWORD_MIN = 8;                       // largo mínimo de contraseña
@@ -42,6 +42,8 @@
     verItinerarios:  ["direccion", "ventas", "operaciones", "operador_financiero"],
     editarItinerarios: ["direccion", "ventas", "operaciones"],
     verCostos:       ["direccion", "operaciones", "operador_financiero"],
+    verLogistica:    ["direccion", "operaciones", "operador_financiero"],
+    editarLogistica: ["direccion", "operaciones"],
     admin:           ["direccion"]
   };
 
@@ -83,6 +85,9 @@
     drawer: null,        // {client, tab, loadedUpdatedAt, events}
     cat: null,           // proveedores, servicios, ofertas y valores (se carga al entrar a Proveedores)
     prov: { tab: "prov", edit: null, dirty: false, q: "", month: currentPeriod(), showOff: false },
+    logi: { tab: "board", range: "hoy", day: null, month: null, jobs: [], expenses: [], expFilter: "", acctDriver: "" },
+    fleet: null,         // choferes y vehículos
+    driver: null,        // si quien entró es un chofer: {home, tab, day}
     itin: { clientId: null, baseId: null, versions: [], work: null, recover: null, dirty: false, token: null, list: null, filters: { q: "", status: "" }, catCache: {}, trfCache: {} },
     modal: null,
     codeStale: false,    // hay una versión más nueva publicada
@@ -177,7 +182,8 @@
     state.weakPassword = false; hideIdleWarn();
     flushDraft(); try { localStorage.removeItem("jm_preview"); } catch (e) { }
     await state.supabase.auth.signOut();
-    state.session = null; state.me = null; state.clients = []; state.cat = null;
+    if (state.driver) clearInterval(state.driver.timer);
+    state.session = null; state.me = null; state.clients = []; state.cat = null; state.driver = null; state.fleet = null;
     Object.assign(state.itin, { clientId: null, list: null, dirty: false, work: null, versions: [], recover: null, token: null, catCache: {}, trfCache: {} });
     render();
   }
@@ -345,6 +351,7 @@
       return;
     }
     if (!state.session) { app.innerHTML = loginHTML(); wireLogin(); return; }
+    if (!state.me && state.driver) { renderDriver(); return; }
     if (!state.me) { app.innerHTML = noAccessHTML(); wireNoAccess(); return; }
     app.innerHTML = shellHTML();
     wireShell();
@@ -394,8 +401,8 @@
     { id: "itin", label: "Itinerarios", icon: "M4 6h16M4 12h16M4 18h10", need: "verItinerarios" },
     { id: "banco", label: "Banco de reservas", icon: "M3 4h18v16H3z M8 2v4M16 2v4M3 10h18", soon: "etapa 6" },
     { group: "Operaciones" },
-    { id: "logi", label: "Logística", icon: "M3 7h13l3 4h2v6H3z", soon: "etapa 7" },
-    { id: "chof", label: "Choferes y flota", icon: "M12 4a4 4 0 1 0 0 8a4 4 0 0 0 0-8z M4 20c0-4 4-6 8-6s8 2 8 6", soon: "etapa 7" },
+    { id: "logi", label: "Logística", icon: "M3 7h13l3 4h2v6H3z", need: "verLogistica" },
+    { id: "chof", label: "Choferes y flota", icon: "M12 4a4 4 0 1 0 0 8a4 4 0 0 0 0-8z M4 20c0-4 4-6 8-6s8 2 8 6", need: "verLogistica" },
     { id: "prov", label: "Proveedores", icon: "M4 4h16v16H4z M4 9h16M9 9v11", need: "verProveedores" },
     { group: "Dinero" },
     { id: "cobr", label: "Cobranzas", icon: "M3 6h18v12H3z M12 9a3 3 0 1 0 0 6a3 3 0 0 0 0-6z", soon: "etapa 5" },
@@ -404,7 +411,7 @@
     { group: "Sistema" },
     { id: "admin", label: "Administración", icon: "M12 9a3 3 0 1 0 0 6a3 3 0 0 0 0-6z M12 2v3M12 19v3M2 12h3M19 12h3", need: "admin" }
   ];
-  const TITLES = { acta: "Acta de clientes", itin: "Itinerarios", prov: "Proveedores y servicios", admin: "Administración", perfil: "Mi usuario" };
+  const TITLES = { acta: "Acta de clientes", itin: "Itinerarios", prov: "Proveedores y servicios", logi: "Logística", chof: "Choferes y flota", admin: "Administración", perfil: "Mi usuario" };
 
   function shellHTML() {
     const nav = NAV.map(n => {
@@ -458,6 +465,8 @@
     if (state.view === "admin") return renderAdmin();
     if (state.view === "prov") return renderProv();
     if (state.view === "itin") return renderItin();
+    if (state.view === "logi") return renderLogi();
+    if (state.view === "chof") return renderFleet();
     if (state.view === "perfil") return renderPerfil();
     c.innerHTML = `<div class="placeholder"><b>En construcción</b></div>`;
   }
@@ -753,18 +762,19 @@
   Object.assign(db, {
     async loadCatalog() {
       const sb = state.supabase;
-      const [p, s, o, pr, ti, tr, tp] = await Promise.all([
+      const [p, s, o, pr, ti, tr, tp, dr] = await Promise.all([
         sb.from("providers").select("*").order("name"),
         sb.from("services").select("*").order("name_es"),
         sb.from("provider_services").select("*"),
         sb.from("offer_prices").select("*"),
         sb.from("vehicle_tiers").select("*").order("pax_from"),
         sb.from("transfers").select("*").order("name_es"),
-        sb.from("transfer_prices").select("*")
+        sb.from("transfer_prices").select("*"),
+        sb.from("driver_rates").select("*")
       ]);
       for (const r of [p, s, o, pr]) if (r.error) throw r.error;
       const ok = r => (r.error ? [] : r.data || []);     // si todavía no se corrió el SQL de traslados, sigue andando
-      state.cat = { providers: p.data || [], services: s.data || [], offers: o.data || [], prices: pr.data || [], tiers: ok(ti), transfers: ok(tr), tprices: ok(tp) };
+      state.cat = { providers: p.data || [], services: s.data || [], offers: o.data || [], prices: pr.data || [], tiers: ok(ti), transfers: ok(tr), tprices: ok(tp), drates: ok(dr) };
     },
     // Guarda UNA fila: si es nueva la crea; si existe manda solo los campos que
     // cambiaron, con candado (updated_at = el que leí). Regla 3.
@@ -1034,6 +1044,8 @@
           <div class="field"><label>Bebés sin cargo hasta</label><div class="suffix"><input name="infant_age_max" type="number" min="0" max="16" value="${esc(v.id ? (v.infant_age_max == null ? "" : v.infant_age_max) : 2)}" placeholder="—" ${dis}><span>años</span></div></div>
           <div class="field" style="grid-column:span 2"><span class="help" style="margin-top:22px">Mayores de esa edad pagan como adulto. Si dejás “bebés” vacío, los bebés pagan como menor.</span></div>
         </div>
+        <div class="vals lg-svc"><label class="toggle"><input type="checkbox" name="jeito_drives" ${v.jeito_drives ? "checked" : ""} ${dis}> <b>Lo lleva un chofer de Jeito</b> <span class="muted">· pasa a Logística para asignarle chofer</span></label>
+          ${can("verCostos") ? `<div class="field" style="max-width:220px;margin-top:10px"><label>Pago al chofer (US$)</label><input name="dpay" inputmode="decimal" value="${val((v.id && rateFor({ service_id: v.id }) || {}).amount)}" ${dis}></div>` : ""}</div>
         <div class="vals"><div class="vals-h"><b>Valores de ${esc(periodLabel(P.month))}</b> <span class="muted">· USD por persona</span>${o ? ` <button type="button" class="linkbtn" id="sfMonths">ver / cargar otros meses</button>` : ""}</div>
           <div class="grid4">
             <div class="field"><label>Público adulto</label><input name="pa" inputmode="decimal" value="${val(pr.public_adult)}" ${dis}></div>
@@ -1089,6 +1101,8 @@
       if (iAge != null && !(iAge >= 0 && iAge < mAge)) { toast("La edad de bebé tiene que ser menor que la de menor.", "bad"); f.infant_age_max.focus(); return; }
       const svcFields = { minor_age_max: mAge, infant_age_max: iAge, name_es: f.name_es.value.trim(), name_pt: t("name_pt"), name_en: t("name_en"), service_type_id: f.service_type_id.value || null, zone_id: f.zone_id.value || null, default_time: t("default_time"), duration: t("duration"), desc_es: t("desc_es"), desc_pt: t("desc_pt"), desc_en: t("desc_en"), notes: t("notes") };
       const allYear = f.all_year && f.all_year.checked;
+      const jd = !!f.jeito_drives.checked, dpay = f.dpay ? numOrNull(f.dpay.value) : null;
+      if (Number.isNaN(dpay)) { toast("El pago al chofer tiene que ser un número.", "bad"); f.dpay.focus(); return; }
       const btn = $("button[type=submit]", f); btn.disabled = true;
       await saveAndRefresh(async () => {
         let offer = o, svc = s;
@@ -1106,6 +1120,8 @@
         } else {
           svc = await db.saveRow("services", s, svcFields);
         }
+        if (!!svc.jeito_drives !== jd) svc = await db.saveRow("services", svc, { jeito_drives: jd });
+        if (f.dpay) await saveRate({ service_id: svc.id }, dpay);
         const img = await applyPhoto(photo, "services", svc.id);
         if (img !== undefined) await db.saveRow("services", svc, { image_url: img });
         await savePrices(offer.id, P.month, vals, allYear);
@@ -1214,13 +1230,15 @@
     });
   }
 
-  const AUDIT_LABELS = { name: "nombre", currency: "moneda", payment_method: "forma de pago", payment_details: "datos de pago", conditions: "condiciones", notes: "notas", active: "activo", name_es: "nombre ES", name_pt: "nombre PT", name_en: "nombre EN", desc_es: "descripción ES", desc_pt: "descripción PT", desc_en: "descripción EN", service_type_id: "tipo", zone_id: "zona", default_time: "horario", duration: "duración", pax_from: "desde", pax_to: "hasta", price: "precio", minor_age_max: "menor hasta", infant_age_max: "bebé hasta", public_adult: "público adulto", public_minor: "público menor", agency_adult: "agencia adulto", agency_minor: "agencia menor" };
+  const AUDIT_LABELS = { name: "nombre", currency: "moneda", payment_method: "forma de pago", payment_details: "datos de pago", conditions: "condiciones", notes: "notas", active: "activo", name_es: "nombre ES", name_pt: "nombre PT", name_en: "nombre EN", desc_es: "descripción ES", desc_pt: "descripción PT", desc_en: "descripción EN", service_type_id: "tipo", zone_id: "zona", default_time: "horario", duration: "duración", pax_from: "desde", pax_to: "hasta", price: "precio", minor_age_max: "menor hasta", infant_age_max: "bebé hasta", public_adult: "público adulto", public_minor: "público menor", agency_adult: "agencia adulto", agency_minor: "agencia menor", amount: "pago al chofer", jeito_drives: "lo lleva Jeito", image_url: "foto" };
   function auditVal(k, x) {
     if (x == null || x === "") return "—";
     if (k === "active") return x ? "sí" : "no";
     if (k === "service_type_id") return typeName(x) || "—";
     if (k === "zone_id") return zoneName(x) || "—";
-    if (/^(public|agency)_/.test(k) || k === "price") return money(x);
+    if (/^(public|agency)_/.test(k) || k === "price" || k === "amount") return money(x);
+    if (k === "jeito_drives") return x ? "sí" : "no";
+    if (k === "image_url") return "foto nueva";
     return String(x);
   }
   async function showHistory(sel, col, id) {
@@ -1230,6 +1248,7 @@
     const what = e => {
       if (e.table_name === "transfer_prices") { const pr = state.cat.tprices.find(x => x.id === e.row_id) || {}; const t = state.cat.tiers.find(x => x.id === (e.detail.tier_id || pr.tier_id)); const m = e.detail.month || pr.month || ""; return "precio " + (m ? periodLabel(m.slice(0, 7)) : "") + (t ? " · " + tierLabel(t) : ""); }
       if (e.table_name === "offer_prices") { const o = state.cat.offers.find(x => x.id === (e.detail.offer_id || "")) || null; const pr = state.cat.prices.find(x => x.id === e.row_id); const off = o || (pr && state.cat.offers.find(x => x.id === pr.offer_id)); const m = (e.detail.month || (pr && pr.month) || ""); return "valores " + (m ? periodLabel(m.slice(0, 7)) : "") + (off ? " · " + (col === "provider_id" ? svcName(svcById(off.service_id)) : (provById(off.provider_id) || {}).name || "") : ""); }
+      if (e.table_name === "driver_rates") { const r = (state.cat.drates || []).find(x => x.id === e.row_id) || {}; const t = state.cat.tiers.find(x => x.id === (e.detail.tier_id || r.tier_id)); return "pago al chofer" + (t ? " · " + tierLabel(t) : ""); }
       if (e.table_name === "provider_services") { const o = state.cat.offers.find(x => x.id === e.row_id); return o ? (col === "provider_id" ? "experiencia " + svcName(svcById(o.service_id)) : "proveedor " + ((provById(o.provider_id) || {}).name || "")) : "experiencia"; }
       return "";
     };
@@ -1857,6 +1876,13 @@
   /* ---------- TRASLADOS (choferes propios): precio por tramo de pasajeros y por mes ---------- */
   function tiersActive() { return ((state.cat || {}).tiers || []).filter(t => t.active).sort((a, b) => a.pax_from - b.pax_from); }
   function tierLabel(t) { return t.pax_from + "–" + t.pax_to + " pax"; }
+  function rateFor(q) { return (((state.cat || {}).drates) || []).find(r => q.service_id ? r.service_id === q.service_id : (r.transfer_id === q.transfer_id && r.tier_id === q.tier_id)); }
+  async function saveRate(q, amount) {
+    const cur = rateFor(q);
+    if (!cur && amount == null) return;
+    if (cur && sameVal(cur.amount, amount)) return;
+    await db.saveRow("driver_rates", cur || null, cur ? { amount } : Object.assign({}, q, { amount }));
+  }
   function trfById(id) { return ((state.cat || {}).transfers || []).find(t => t.id === id); }
   function trfPrice(trfId, tierId, ym) { return ((state.cat || {}).tprices || []).find(p => p.transfer_id === trfId && p.tier_id === tierId && p.month === monthKey(ym)) || null; }
 
@@ -1890,6 +1916,8 @@
           <div class="tiers-grid">${tiers.map(t => { const p = x ? trfPrice(x.id, t.id, P.month) : null; return `<div class="field"><label>${esc(tierLabel(t))}</label><input inputmode="decimal" data-tier="${t.id}" value="${val(p && p.price)}" ${dis}></div>`; }).join("") || `<div class="muted">No hay tramos de pasajeros. Cargalos con “Tramos de pasajeros”.</div>`}</div>
           ${ed ? `<div class="vals-f"><span></span><label class="toggle"><input type="checkbox" name="all_year"> usar estos precios en los meses vacíos de ${P.month.slice(0, 4)}</label></div>` : ""}
         </div>
+        ${can("verCostos") ? `<div class="vals"><div class="vals-h"><b>Pago al chofer</b> <span class="muted">· US$ que cobra el chofer por hacer este traslado (se completa solo en Logística, se puede cambiar)</span></div>
+          <div class="tiers-grid">${tiers.map(t => { const r = x ? rateFor({ transfer_id: x.id, tier_id: t.id }) : null; return `<div class="field"><label>${esc(tierLabel(t))}</label><input inputmode="decimal" data-dpay="${t.id}" value="${val(r && r.amount)}" ${dis}></div>`; }).join("")}</div></div>` : ""}
         ${photoBoxHTML(v.image_url, ed)}
         <details ${v.desc_es || v.desc_pt || v.desc_en || v.notes ? "open" : ""}><summary>Descripción para el cliente y notas internas (opcional)</summary>
           <div class="grid3" style="margin-top:10px">
@@ -1919,7 +1947,10 @@
       const fields = { name_es: f.name_es.value.trim(), name_pt: t("name_pt"), name_en: t("name_en"), default_time: t("default_time"), desc_es: t("desc_es"), desc_pt: t("desc_pt"), desc_en: t("desc_en"), notes: t("notes") };
       const allYear = f.all_year && f.all_year.checked;
       await saveAndRefresh(async () => {
+        const dpay = {};
+        for (const inp of $$("[data-dpay]", f)) { const n = numOrNull(inp.value); if (Number.isNaN(n)) throw new Error("El pago al chofer tiene que ser un número."); dpay[inp.dataset.dpay] = n; }
         let saved = await db.saveRow("transfers", x, fields);
+        for (const [tierId, amount] of Object.entries(dpay)) await saveRate({ transfer_id: saved.id, tier_id: tierId }, amount);
         const img = await applyPhoto(photo, "transfers", saved.id);
         if (img !== undefined) saved = await db.saveRow("transfers", saved, { image_url: img });
         await saveTrfPrices(saved.id, P.month, vals, allYear);
@@ -2007,11 +2038,612 @@
   }
 
   /* ==========================================================================
+     6a4. LOGÍSTICA · tablero del día, gastos y cuentas de choferes
+     Los servicios salen solos de la versión CERRADA de cada itinerario.
+     Todo se muestra en hora de Miami.
+     ========================================================================== */
+  const MIAMI_TZ = "America/New_York";
+  function miamiToday(off) {
+    const s = new Intl.DateTimeFormat("en-CA", { timeZone: MIAMI_TZ, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+    return off ? addDays(s, off) : s;
+  }
+  function hhmmMiami(iso) { if (!iso) return ""; return new Date(iso).toLocaleTimeString("es-AR", { timeZone: MIAMI_TZ, hour: "2-digit", minute: "2-digit", hour12: false }); }
+  function dmMiami(iso) { if (!iso) return ""; const p = new Intl.DateTimeFormat("en-CA", { timeZone: MIAMI_TZ, month: "2-digit", day: "2-digit" }).formatToParts(new Date(iso)); const g = t => (p.find(x => x.type === t) || {}).value; return g("day") + "/" + g("month"); }
+  function cap1(t) { t = String(t || ""); return t.charAt(0).toUpperCase() + t.slice(1); }
+  function dayLong(ymd) { const d = new Date(ymd + "T12:00:00"); return DIAS[d.getDay()] + " " + fmtDate(ymd); }
+  const JOB_ST = { pendiente: "Asignado", visto: "Visto por el chofer", en_camino: "En camino", a_bordo: "Pasajeros a bordo", terminado: "Terminado" };
+  const EXP_CAT = { nafta: "⛽ Nafta", peaje: "🛣 Peaje", estacionamiento: "🅿 Estacionamiento", lavado: "🧽 Lavado", taller: "🔧 Taller", otro: "Otro" };
+  function expenseMethods() {
+    let v = state.settings.expense_methods;
+    for (let i = 0; i < 2 && typeof v === "string"; i++) { try { v = JSON.parse(v); } catch (e) { v = null; } }
+    return Array.isArray(v) && v.length ? v.map(String) : ["Efectivo"];
+  }
+  function jobState(j) {
+    if (j.cancelled) return { cls: "t-canc", label: "Cancelado" };
+    if (!j.driver_id) return { cls: "t-pend", label: "Sin chofer" };
+    if (j.problem_note && j.status !== "terminado") return { cls: "t-prob", label: "⚠ Problema" };
+    const t = { visto: j.seen_at, en_camino: j.started_at, a_bordo: j.onboard_at, terminado: j.done_at }[j.status];
+    return { cls: "t-" + j.status, label: (j.status === "terminado" ? "✓ " : "") + JOB_ST[j.status] + (t ? " " + hhmmMiami(t) : "") };
+  }
+  function driverById(id) { return ((state.fleet || {}).drivers || []).find(d => d.id === id); }
+  function vehicleById(id) { return ((state.fleet || {}).vehicles || []).find(v => v.id === id); }
+  function whoName(uid) {
+    if (!uid) return "Sistema";
+    const d = driverByUser(uid); if (d) return d.name + " (chofer)";
+    return userName(uid);
+  }
+  function driverByUser(uid) { return ((state.fleet || {}).drivers || []).find(d => d.user_id === uid); }
+  function vehicleProblem(v, day) {
+    if (!v) return "";
+    if (!v.active) return "desactivado";
+    if (v.insurance_expires && v.insurance_expires < day) return "seguro vencido";
+    if (v.registration_expires && v.registration_expires < day) return "registro vencido";
+    return "";
+  }
+  function driverProblem(d, day) {
+    if (!d) return "";
+    if (!d.active) return "desactivado";
+    if (d.license_expires && d.license_expires < day) return "licencia vencida";
+    return "";
+  }
+  function daysUntil(ymd) { if (!ymd) return null; return Math.round((new Date(ymd + "T12:00:00") - new Date(miamiToday() + "T12:00:00")) / 864e5); }
+
+  Object.assign(db, {
+    async loadFleet() {
+      const sb = state.supabase;
+      const [d, v] = await Promise.all([sb.from("drivers").select("*").order("name"), sb.from("vehicles").select("*").order("name")]);
+      for (const r of [d, v]) if (r.error) throw r.error;
+      const byName = (x, y) => String(x.name).localeCompare(String(y.name), "es");
+      state.fleet = { drivers: (d.data || []).sort(byName), vehicles: (v.data || []).sort(byName) };
+    },
+    async loadJobs(from, to) {
+      const { data, error } = await state.supabase.from("ops_jobs").select("*").gte("day", from).lte("day", to).order("day").limit(3000);
+      if (error) throw error;
+      return (data || []).sort((a, b) => a.day.localeCompare(b.day) || String(a.time || "99").localeCompare(String(b.time || "99")));
+    },
+    async jobEvents(id) {
+      const { data, error } = await state.supabase.from("ops_job_events").select("*").eq("job_id", id).order("at");
+      if (error) throw error;
+      return (data || []).sort((a, b) => String(a.at).localeCompare(String(b.at)));
+    },
+    // paseos de los itinerarios cerrados que hace el proveedor (para control, no se asignan)
+    async providerRows(from, to) {
+      const sb = state.supabase;
+      const { data: its, error } = await sb.from("itineraries").select("id, client_id").eq("status", "cerrada");
+      if (error || !its || !its.length) return [];
+      const { data: items, error: e2 } = await sb.from("itinerary_items").select("*").in("itinerary_id", its.map(x => x.id)).gte("day", from).lte("day", to);
+      if (e2) return [];
+      const byIt = {}; its.forEach(x => { byIt[x.id] = x.client_id; });
+      return (items || []).filter(i => i.kind === "service" && !(svcById(i.service_id) || {}).jeito_drives)
+        .map(i => ({ _prov: true, id: "p-" + i.id, day: i.day, time: i.time, name_es: i.name_es, client_id: byIt[i.itinerary_id], pax: (i.n_adults || 0) + (i.n_minors || 0) + (i.n_infants || 0), offer_id: i.offer_id }));
+    },
+    async loadExpenses(from, to) {
+      const { data, error } = await state.supabase.from("expenses").select("*").gte("day", from).lte("day", to).order("day").limit(5000);
+      if (error) throw error;
+      return (data || []).sort((a, b) => b.day.localeCompare(a.day) || String(b.created_at).localeCompare(String(a.created_at)));
+    },
+    async ticketUrl(path) {
+      const { data, error } = await state.supabase.storage.from("tickets").createSignedUrl(path, 300);
+      if (error) throw error;
+      return data.signedUrl;
+    },
+    async uploadTicket(folder, blob) {
+      const path = folder + "/" + Date.now() + "-" + Math.random().toString(36).slice(2, 8) + ".jpg";
+      const up = await state.supabase.storage.from("tickets").upload(path, blob, { contentType: "image/jpeg", upsert: false });
+      if (up.error) throw new Error("No se pudo subir la foto del ticket: " + (up.error.message || ""));
+      return path;
+    }
+  });
+
+  /* ---------- pantalla Logística ---------- */
+  async function renderLogi() {
+    const c = $("#content");
+    if (!can("verLogistica")) { c.innerHTML = `<div class="placeholder"><b>Sin acceso</b></div>`; return; }
+    const L = state.logi; logiInit();
+    c.innerHTML = `<div class="empty">Cargando logística…</div>`;
+    try {
+      await Promise.all([db.loadFleet(), state.cat ? null : db.loadCatalog().catch(() => { })]);
+    } catch (err) { c.innerHTML = `<div class="placeholder"><b>No se pudo cargar</b>${esc(explainError(err))}<br><br>¿Ya se corrió el SQL de la entrega 1.6 en Supabase?</div>`; return; }
+    if (state.view !== "logi") return;
+    if (L.tab === "exp") return renderExpenses();
+    if (L.tab === "acct") return renderAccounts();
+    return renderBoard();
+  }
+  function logiHead(extra) {
+    const L = state.logi, t = (k, l) => `<button data-t="${k}" class="${L.tab === k ? "on" : ""}">${l}</button>`;
+    return `<div class="subtabs" id="lgTabs">${t("board", "Tablero del día")}${t("exp", "Gastos")}${t("acct", "Cuentas de choferes")}${extra || ""}</div>`;
+  }
+  function wireLogiTabs() {
+    $("#lgTabs").addEventListener("click", e => { const b = e.target.closest("button[data-t]"); if (!b) return; state.logi.tab = b.dataset.t; renderLogi(); });
+  }
+  function logiInit() { const L = state.logi; if (!L.month) L.month = miamiToday().slice(0, 7); if (!L.day) L.day = miamiToday(); }
+  function boardRange() {
+    const L = state.logi, t = miamiToday();
+    if (L.range === "ayer") return [addDays(t, -1), addDays(t, -1)];
+    if (L.range === "manana") return [addDays(t, 1), addDays(t, 1)];
+    if (L.range === "semana") return [t, addDays(t, 6)];
+    if (L.range === "fecha") return [L.day, L.day];
+    return [t, t];
+  }
+  async function renderBoard() {
+    const L = state.logi, c = $("#content"), [from, to] = boardRange(), ed = can("editarLogistica");
+    let jobs, prov, tomorrow = [];
+    try {
+      [jobs, prov] = await Promise.all([db.loadJobs(from, to), db.providerRows(from, to)]);
+      if (L.range === "hoy") tomorrow = await db.loadJobs(miamiToday(1), miamiToday(1));
+    } catch (err) { c.innerHTML = `<div class="placeholder"><b>No se pudo cargar</b>${esc(explainError(err))}<br><br>¿Ya se corrió el SQL de la entrega 1.6 en Supabase?</div>`; return; }
+    if (state.view !== "logi" || L.tab !== "board") return;
+    L.jobs = jobs;
+    const live = jobs.filter(j => !j.cancelled);
+    const noDrv = live.filter(j => !j.driver_id), done = live.filter(j => j.status === "terminado"), probs = live.filter(j => j.problem_note && j.status !== "terminado");
+    const tmNo = tomorrow.filter(j => !j.cancelled && !j.driver_id).length;
+    const changes = jobs.filter(j => j.change_pending);
+    const chip = (k, l) => `<span class="chip ${L.range === k ? "on" : ""}" data-r="${k}">${l}</span>`;
+    const title = from === to ? dayLong(from) : dayLong(from) + " → " + dayLong(to);
+    const rows = live.concat(jobs.filter(j => j.cancelled)).concat(prov).sort((a, b) => a.day.localeCompare(b.day) || String(a.time || "99").localeCompare(String(b.time || "99")) || (a._prov ? 1 : 0) - (b._prov ? 1 : 0));
+    let lastDay = null;
+    const body = rows.map(j => {
+      const dh = from !== to && j.day !== lastDay ? `<tr class="dayrow"><td colspan="9">${esc(dayLong(j.day))}</td></tr>` : ""; lastDay = j.day;
+      return dh + jobRowHTML(j, ed);
+    }).join("");
+    c.innerHTML = `<div id="lgRoot">${logiHead()}
+      <div class="pv-head lg-head"><div><h3>Logística</h3><small>${esc(title)} · hora de Miami</small></div>
+        <div class="lg-tools"><div class="chips" id="lgRange">${chip("ayer", "Ayer")}${chip("hoy", "Hoy")}${chip("manana", "Mañana")}${chip("semana", "Semana")}</div>
+        <input type="date" id="lgDay" value="${esc(L.range === "fecha" ? L.day : from)}">${ed ? `<button class="btn sm" id="lgSync" title="Vuelve a leer los itinerarios cerrados">↻ Actualizar desde itinerarios</button>` : ""}</div></div>
+      <div class="kpis lg-kpis"><div class="kpi"><small>Servicios</small><b>${live.length}</b></div><div class="kpi ${noDrv.length ? "bad" : ""}"><small>Sin chofer</small><b>${noDrv.length}</b></div><div class="kpi"><small>Terminados</small><b>${done.length} / ${live.length}</b></div><div class="kpi ${probs.length ? "bad" : ""}"><small>Problemas</small><b>${probs.length}</b></div></div>
+      ${noDrv.length || tmNo ? `<div class="lg-alert">⚠️ ${noDrv.length ? `<b>${noDrv.length} servicio${noDrv.length > 1 ? "s" : ""} sin chofer</b> (${noDrv.map(j => esc(j.time || "sin hora")).join(", ")})` : ""}${noDrv.length && tmNo ? " · " : ""}${tmNo ? `<b>Mañana</b> hay ${tmNo} sin chofer` : ""}.</div>` : ""}
+      ${probs.map(j => `<div class="lg-alert">⚠️ <b>${esc(j.time || "")} ${esc(j.name_es)}</b>: el chofer avisó “${esc(j.problem_note)}” <button class="btn sm" data-open="${j.id}">Ver</button></div>`).join("")}
+      ${changes.map(j => `<div class="lg-alert warn">↻ <b>${esc(clientLabel(j.client_id))}</b> · ${esc(fmtDate(j.day))} ${esc(j.name_es)}: ${esc(j.change_note || "cambió el itinerario")} ${ed ? `<button class="btn sm" data-ack="${j.id}">Entendido</button>` : ""}</div>`).join("")}
+      <div class="card"><div class="tablewrap"><table class="lg-t"><thead><tr><th>Hora</th><th>Servicio</th><th>Cliente</th><th class="r">Pax</th><th>Recoger en</th><th>Chofer</th><th>Vehículo</th><th class="r">Pago chofer</th><th>Estado</th></tr></thead>
+      <tbody>${body || `<tr><td colspan="9" class="empty">No hay servicios ${from === to ? "este día" : "en estos días"}. Aparecen solos cuando se CIERRA un itinerario con traslados o paseos que llevamos nosotros.</td></tr>`}</tbody></table></div>
+      <div class="tfoot">Tocá un renglón para ver el detalle, la nota para el chofer y todo lo que pasó con ese servicio.</div></div></div>`;
+    wireLogiTabs();
+    $("#lgRange").addEventListener("click", e => { const ch = e.target.closest(".chip"); if (!ch) return; L.range = ch.dataset.r; renderBoard(); });
+    $("#lgDay").addEventListener("change", e => { if (!e.target.value) return; L.range = "fecha"; L.day = e.target.value; renderBoard(); });
+    if ($("#lgSync")) $("#lgSync").addEventListener("click", async () => { try { const n = await db.rpcOk("sync_ops_jobs", {}); toast("Listo: se revisaron " + n + " itinerario" + (n === 1 ? "" : "s") + " cerrado" + (n === 1 ? "" : "s") + ".", "ok"); renderBoard(); } catch (err) { toast(explainError(err), "bad"); } });
+    $("#lgRoot").addEventListener("click", boardClick);
+    $("#lgRoot").addEventListener("change", boardChange);
+  }
+  function clientLabel(id) { const cl = clientById(id); return cl ? fullName(cl) + " (Nº " + cl.number + ")" : "Cliente"; }
+  function jobRowHTML(j, ed) {
+    const cl = clientById(j.client_id) || {};
+    const cli = `<td>${esc(fullName(cl) || "—")}<span class="sub">Nº ${esc(cl.number || "—")}</span></td>`;
+    if (j._prov) return `<tr class="prov"><td class="time">${esc(j.time || "")}</td><td><b>${esc(j.name_es)}</b><span class="sub">paseo · lo hace el proveedor</span></td>${cli}<td class="r">${j.pax}</td><td colspan="4" class="sub">${esc(((state.cat && provById(((state.cat.offers || []).find(o => o.id === j.offer_id) || {}).provider_id)) || {}).name || "El proveedor")} se encarga</td><td><span class="tag t-prov">Proveedor</span></td></tr>`;
+    const st = jobState(j), F = state.fleet, dis = ed && !j.cancelled ? "" : "disabled";
+    const drvOpts = `<option value="">Elegir chofer…</option>` + F.drivers.filter(d => d.active || d.id === j.driver_id).map(d => { const p = driverProblem(d, j.day); return `<option value="${d.id}" ${d.id === j.driver_id ? "selected" : ""} ${p && d.id !== j.driver_id ? "disabled" : ""}>${esc(d.name)}${p ? " (" + p + ")" : ""}</option>`; }).join("");
+    const vehOpts = `<option value="">—</option>` + F.vehicles.filter(v => v.active || v.id === j.vehicle_id).map(v => { const p = vehicleProblem(v, j.day); return `<option value="${v.id}" ${v.id === j.vehicle_id ? "selected" : ""} ${p && v.id !== j.vehicle_id ? "disabled" : ""}>${esc(v.name)} · ${v.capacity}${p ? " (" + p + ")" : ""}</option>`; }).join("");
+    const veh = vehicleById(j.vehicle_id), cap = veh && veh.capacity < j.pax ? `<div class="warnline">⚠ ${j.pax} pax no entran en ${veh.capacity}</div>` : "";
+    const kindTxt = j.kind === "transfer" ? "traslado" : "paseo · lo llevamos nosotros";
+    return `<tr class="row ${j.cancelled ? "canc" : ""}" data-id="${j.id}"><td class="time">${esc(j.time || "—")}</td><td><b>${esc(j.name_es)}</b><span class="sub">${kindTxt}${j.dropoff ? " · a " + esc(j.dropoff) : ""}</span></td>${cli}<td class="r">${j.pax}</td><td>${esc(j.pickup || "—")}</td>
+      <td>${ed && !j.cancelled ? `<select class="s ${j.driver_id ? "" : "empty"}" data-f="driver_id" ${dis}>${drvOpts}</select>` : esc((driverById(j.driver_id) || {}).name || "—")}</td>
+      <td>${ed && !j.cancelled ? `<select class="s" data-f="vehicle_id" ${dis}>${vehOpts}</select>` : esc(veh ? veh.name : "—")}${cap}</td>
+      <td class="r">${ed && !j.cancelled ? `<input class="s money" inputmode="decimal" data-f="driver_pay" value="${j.driver_pay == null ? "" : Number(j.driver_pay)}" placeholder="—">` : money(j.driver_pay)}</td>
+      <td><span class="tag ${st.cls}">${esc(st.label)}</span>${j.note_driver ? `<span class="sub">📝 con nota</span>` : ""}</td></tr>`;
+  }
+  async function boardClick(e) {
+    if (state.view !== "logi" || state.logi.tab !== "board") return;
+    const ack = e.target.closest("[data-ack]");
+    if (ack) { const j = state.logi.jobs.find(x => x.id === ack.dataset.ack); if (j) await saveJob(j, { change_pending: false }, "Listo."); return; }
+    const op = e.target.closest("[data-open]"); if (op) return openJob(op.dataset.open);
+    if (e.target.closest("select,input,button,a")) return;
+    const tr = e.target.closest("tr.row[data-id]"); if (tr) openJob(tr.dataset.id);
+  }
+  async function boardChange(e) {
+    if (state.view !== "logi" || state.logi.tab !== "board") return;
+    const t = e.target, tr = t.closest("tr.row[data-id]"); if (!tr || !t.dataset.f) return;
+    const j = state.logi.jobs.find(x => x.id === tr.dataset.id); if (!j) return;
+    let v = t.value || null;
+    if (t.dataset.f === "driver_pay") { v = numOrNull(t.value); if (Number.isNaN(v)) { toast("El pago tiene que ser un número.", "bad"); t.value = j.driver_pay == null ? "" : Number(j.driver_pay); return; } }
+    const patch = { [t.dataset.f]: v };
+    // al elegir chofer, si no hay vehículo, se propone el suyo (si tiene uno propio)
+    if (t.dataset.f === "driver_id" && v && !j.vehicle_id) { const own = state.fleet.vehicles.find(x => x.owner_driver_id === v && x.active && !vehicleProblem(x, j.day)); if (own) patch.vehicle_id = own.id; }
+    await saveJob(j, patch, t.dataset.f === "driver_id" ? (v ? "Asignado. El chofer lo ve en su celular." : "Se sacó el chofer.") : "Guardado.");
+  }
+  async function saveJob(j, patch, okMsg) {
+    setSync("busy", "Guardando…");
+    try {
+      const saved = await db.saveRow("ops_jobs", j, patch);
+      Object.assign(j, saved); toast(okMsg || "Guardado.", "ok"); setSync("ok", "Guardado " + ago(new Date().toISOString()));
+    } catch (err) {
+      setSync("ok", "");
+      toast(err.conflict ? "Otra persona cambió este servicio recién: te muestro cómo quedó." : explainError(err), "bad");
+    }
+    if (state.view === "logi" && state.logi.tab === "board") { if ($("#modal")) closeModal(); renderBoard(); }
+    return j;
+  }
+  async function openJob(id) {
+    const j = state.logi.jobs.find(x => x.id === id); if (!j) return;
+    const ed = can("editarLogistica") && !j.cancelled, dis = ed ? "" : "disabled", st = jobState(j), cl = clientById(j.client_id) || {};
+    openModal(`<h3>${esc(j.time || "")} · ${esc(j.name_es)}</h3><p>${esc(dayLong(j.day))} · ${esc(fullName(cl))} (Nº ${esc(cl.number || "—")}) · ${j.pax} pasajeros · <span class="tag ${st.cls}">${esc(st.label)}</span></p>
+      ${j.cancelled ? `<div class="lg-alert">Cancelado: ${esc(j.cancel_note || "")}</div>` : ""}
+      ${j.problem_note ? `<div class="lg-alert">⚠️ El chofer avisó: “${esc(j.problem_note)}” ${ed ? `<button class="btn sm" id="jbSolved">Marcar resuelto</button>` : ""}</div>` : ""}
+      <form id="jbForm"><div class="grid2">
+        <div class="field"><label>Recoger en</label><input name="pickup" value="${esc(j.pickup || "")}" ${dis}></div>
+        <div class="field"><label>Llevar a</label><input name="dropoff" value="${esc(j.dropoff || "")}" ${dis}></div></div>
+        <div class="grid2"><div class="field"><label>Hora (Miami)</label><input name="time" type="time" value="${esc(j.time || "")}" ${dis}></div>
+        <div class="field"><label>Estado</label><select name="status" ${dis || (j.driver_id ? "" : "disabled")}>${Object.entries(JOB_ST).map(([k, l]) => `<option value="${k}" ${j.status === k ? "selected" : ""}>${l}</option>`).join("")}</select><span class="help">Lo cambia el chofer desde su celular; acá solo si se olvidó.</span></div></div>
+        <div class="field"><label>Nota para el chofer (la ve solo el chofer asignado)</label><textarea name="note_driver" rows="2" placeholder="Ej.: Esperar en el lobby. Llevar sillita de bebé." ${dis}>${esc(j.note_driver || "")}</textarea></div>
+        <div class="acts"><button type="button" class="btn" id="mCancel">${ed ? "Cancelar" : "Cerrar"}</button>${ed ? `<button class="btn primary" type="submit">Guardar</button>` : ""}</div></form>
+      <h4 class="lg-h4">Todo lo que pasó</h4><ul class="tl" id="jbTl"><li class="muted">Cargando…</li></ul>`);
+    $("#modal .box").classList.add("wide");
+    $("#mCancel").addEventListener("click", closeModal);
+    if ($("#jbSolved")) $("#jbSolved").addEventListener("click", () => saveJob(j, { problem_note: null }, "Problema marcado como resuelto."));
+    $("#jbForm").addEventListener("submit", e => {
+      e.preventDefault(); const f = e.target, t = k => f[k].value.trim() || null;
+      saveJob(j, { pickup: t("pickup"), dropoff: t("dropoff"), time: t("time"), note_driver: t("note_driver"), status: f.status.value }, "Guardado.");
+    });
+    try {
+      const ev = await db.jobEvents(j.id); const tl = $("#jbTl"); if (!tl) return;
+      tl.innerHTML = ev.map(e => `<li><span>${esc(dmMiami(e.at))} ${esc(hhmmMiami(e.at))}</span><div>${eventText(e)}</div></li>`).join("") || `<li class="muted">Sin movimientos todavía.</li>`;
+    } catch (err) { const tl = $("#jbTl"); if (tl) tl.innerHTML = `<li class="muted">${esc(explainError(err))}</li>`; }
+  }
+  function eventText(e) {
+    const who = `<b>${esc(whoName(e.by_user))}</b>`, d = e.detail || {};
+    if (e.action === "creado") return `Llegó del itinerario cerrado${e.by_user ? " (" + esc(whoName(e.by_user)) + " cerró la versión)" : ""}`;
+    if (e.action === "itinerario") return `Cambió el itinerario${d.change_note && d.change_note.a ? ": " + esc(d.change_note.a) : ""}${d.cancelled && d.cancelled.a ? " · <b>cancelado</b>" : ""}`;
+    const nm = (k, x) => k === "driver_id" ? ((driverById(x) || {}).name || "nadie") : k === "vehicle_id" ? ((vehicleById(x) || {}).name || "ninguno") : k === "driver_pay" ? money(x) : k === "status" ? (JOB_ST[x] || x) : x == null || x === "" ? "—" : String(x);
+    const parts = [];
+    Object.entries(d).forEach(([k, v]) => {
+      if (k === "status") parts.push(v.a === "visto" ? "lo vio" : v.a === "en_camino" ? "<b>salió</b>" : v.a === "a_bordo" ? "<b>pasajeros a bordo</b>" : v.a === "terminado" ? "<b>terminado</b>" : "estado: " + esc(nm(k, v.a)));
+      else if (k === "problem_note") parts.push(v.a ? "⚠️ avisó un problema: “" + esc(v.a) + "”" : "marcó el problema como resuelto");
+      else if (k === "change_pending") { if (v.a === false) parts.push("vio el cambio del itinerario"); }
+      else if (k === "driver_id") parts.push("chofer: " + esc(nm(k, v.de)) + " → <b>" + esc(nm(k, v.a)) + "</b>");
+      else if (k === "vehicle_id") parts.push("vehículo: " + esc(nm(k, v.de)) + " → <b>" + esc(nm(k, v.a)) + "</b>");
+      else parts.push(esc({ driver_pay: "pago al chofer", time: "hora", pickup: "recoger en", dropoff: "llevar a", note_driver: "nota para el chofer", day: "día", pax: "pasajeros" }[k] || k) + ": " + esc(nm(k, v.de)) + " → <b>" + esc(nm(k, v.a)) + "</b>");
+    });
+    return `${who} ${parts.join(" · ") || "editó"}`;
+  }
+
+  /* ---------- gastos ---------- */
+  async function renderExpenses() {
+    const L = state.logi, c = $("#content"), ed = can("editarLogistica");
+    const ym = L.month, from = ym + "-01", to = addDays(addDays(from, 32).slice(0, 7) + "-01", -1);
+    let all; try { all = await db.loadExpenses(from, to); } catch (err) { c.innerHTML = logiHead() + `<div class="placeholder"><b>No se pudo cargar</b>${esc(explainError(err))}</div>`; wireLogiTabs(); return; }
+    if (state.view !== "logi" || L.tab !== "exp") return;
+    L.expenses = all;
+    const ok = all.filter(x => !x.voided), sum = l => l.reduce((a, x) => a + Number(x.amount), 0);
+    const list = L.expFilter === "chofer" ? ok.filter(x => x.paid_by === "chofer") : L.expFilter === "jeito" ? ok.filter(x => x.paid_by === "jeito") : L.expFilter === "anulados" ? all.filter(x => x.voided) : all;
+    const byCat = {}; ok.forEach(x => { byCat[x.category] = (byCat[x.category] || 0) + Number(x.amount); });
+    const top = Object.entries(byCat).sort((a, b) => b[1] - a[1])[0];
+    const chip = (k, l) => `<span class="chip ${L.expFilter === k ? "on" : ""}" data-f="${k}">${l}</span>`;
+    c.innerHTML = `${logiHead()}
+      <div class="pv-head lg-head"><div><h3>Gastos</h3><small>${esc(periodLabel(ym))} · formas de pago: ${esc(expenseMethods().join(", "))}${can("admin") ? ` <button class="linkbtn" id="exMethods">editar</button>` : ""}</small></div>
+        <div class="lg-tools"><div class="chips" id="exF">${chip("", "Todos")}${chip("chofer", "Pagó el chofer")}${chip("jeito", "Pagó Jeito")}${chip("anulados", "Anulados")}</div><input type="month" id="exMonth" value="${esc(ym)}">${ed ? `<button class="btn gold" id="exNew">+ Cargar gasto</button>` : ""}</div></div>
+      <div class="kpis lg-kpis"><div class="kpi"><small>Total del mes</small><b>${money(sum(ok))}</b></div><div class="kpi"><small>Pagó Jeito</small><b>${money(sum(ok.filter(x => x.paid_by === "jeito")))}</b></div><div class="kpi"><small>Pagaron los choferes</small><b>${money(sum(ok.filter(x => x.paid_by === "chofer")))}</b></div><div class="kpi"><small>Mayor rubro</small><b>${top ? esc(EXP_CAT[top[0]].replace(/^\S+\s/, "")) : "—"}</b></div></div>
+      <div class="card"><div class="tablewrap"><table class="lg-t"><thead><tr><th>Fecha</th><th>Qué</th><th>Vehículo / servicio</th><th>Quién pagó</th><th>Cómo</th><th class="r">Monto</th><th>Ticket</th><th>Cargó</th><th></th></tr></thead>
+      <tbody>${list.map(x => expRowHTML(x, ed)).join("") || `<tr><td colspan="9" class="empty">No hay gastos ${L.expFilter ? "con este filtro " : ""}en ${esc(periodLabel(ym))}.</td></tr>`}</tbody></table></div>
+      <div class="tfoot">Los gastos no se borran ni se cambian: si hay un error, se anulan con el motivo y quedan a la vista.</div></div>`;
+    wireLogiTabs();
+    $("#exF").addEventListener("click", e => { const ch = e.target.closest(".chip"); if (!ch) return; L.expFilter = ch.dataset.f; renderExpenses(); });
+    $("#exMonth").addEventListener("change", e => { if (e.target.value) { L.month = e.target.value; renderExpenses(); } });
+    if ($("#exNew")) $("#exNew").addEventListener("click", () => expenseModal());
+    if ($("#exMethods")) $("#exMethods").addEventListener("click", editMethods);
+    c.querySelector("tbody").addEventListener("click", async e => {
+      const b = e.target.closest("button[data-act]"); if (!b) return; const x = L.expenses.find(y => y.id === b.closest("tr").dataset.id); if (!x) return;
+      if (b.dataset.act === "ticket") { try { window.open(await db.ticketUrl(x.photo_path), "_blank", "noopener"); } catch (err) { toast(explainError(err), "bad"); } }
+      if (b.dataset.act === "void") {
+        const r = prompt("¿Por qué se anula este gasto de " + money(x.amount) + "? (queda a la vista con el motivo)"); if (r == null) return;
+        if (!r.trim()) return toast("Escribí el motivo.", "bad");
+        try { await db.saveRow("expenses", x, { voided: true, void_reason: r.trim() }); toast("Gasto anulado.", "ok"); } catch (err) { toast(err.conflict ? "El gasto cambió mientras tanto. Recargá." : explainError(err), "bad"); }
+        renderExpenses();
+      }
+    });
+  }
+  function expRowHTML(x, ed) {
+    const v = vehicleById(x.vehicle_id), job = (state.logi.jobs || []).find(j => j.id === x.job_id);
+    const payer = x.paid_by === "jeito" ? `<span class="who"><span class="av j">J</span>Jeito</span>` : `<span class="who"><span class="av">${esc(initials((driverById(x.payer_driver_id) || {}).name))}</span>${esc((driverById(x.payer_driver_id) || {}).name || "Chofer")}</span>`;
+    return `<tr data-id="${x.id}" class="${x.voided ? "voided" : ""}"><td class="nowrap">${esc(fmtDate(x.day))}<span class="sub">${esc(hhmmMiami(x.created_at))}</span></td><td><b>${esc(EXP_CAT[x.category] || x.category)}</b>${x.description ? `<span class="sub">${esc(x.description)}</span>` : ""}</td>
+      <td>${esc(v ? v.name : "—")}${job ? `<span class="sub">${esc(job.time || "")} ${esc(job.name_es)}</span>` : ""}</td><td>${payer}</td><td>${esc(x.method)}</td><td class="r"><b>${money(x.amount)}</b></td>
+      <td>${x.photo_path ? `<button class="btn sm" data-act="ticket" title="Ver la foto del ticket">🧾</button>` : `<span class="sub">sin foto</span>`}</td>
+      <td>${esc(whoName(x.created_by))}${x.voided ? `<span class="sub bad">ANULADO por ${esc(whoName(x.voided_by))}: “${esc(x.void_reason || "")}”</span>` : ""}</td>
+      <td>${ed && !x.voided ? `<button class="btn sm ghost danger" data-act="void">Anular</button>` : ""}</td></tr>`;
+  }
+  async function editMethods() {
+    const cur = expenseMethods().join(", ");
+    const v = prompt("Formas de pago de los gastos, separadas por coma:", cur); if (v == null) return;
+    const list = Array.from(new Set(v.split(",").map(s => s.trim()).filter(Boolean))).slice(0, 12);
+    if (!list.length) return toast("Tiene que quedar al menos una.", "bad");
+    try { await db.setSetting("expense_methods", JSON.stringify(list)); state.settings.expense_methods = JSON.stringify(list); toast("Formas de pago guardadas.", "ok"); renderExpenses(); } catch (err) { toast(explainError(err), "bad"); }
+  }
+  function expenseModal() {
+    const F = state.fleet, methods = expenseMethods(), today = miamiToday();
+    openModal(`<h3>Cargar gasto</h3><p>Qué fue, cuánto, quién lo pagó y cómo. Queda con tu nombre y la hora.</p>
+      <form id="exForm"><div class="grid2">
+        <div class="field"><label>Fecha</label><input type="date" name="day" value="${today}" max="${today}" required></div>
+        <div class="field"><label>Qué fue</label><select name="category">${Object.entries(EXP_CAT).map(([k, l]) => `<option value="${k}">${l}</option>`).join("")}</select></div></div>
+        <div class="grid2"><div class="field"><label>Monto (US$)</label><input name="amount" inputmode="decimal" required placeholder="0,00"></div>
+        <div class="field"><label>Cómo se pagó</label><select name="method">${methods.map(m => `<option>${esc(m)}</option>`).join("")}</select></div></div>
+        <div class="grid2"><div class="field"><label>Quién lo pagó</label><select name="payer"><option value="jeito">Jeito</option>${F.drivers.filter(d => d.active).map(d => `<option value="${d.id}">${esc(d.name)} (chofer)</option>`).join("")}</select></div>
+        <div class="field"><label>Vehículo (opcional)</label><select name="vehicle_id"><option value="">—</option>${F.vehicles.filter(v => v.active).map(v => `<option value="${v.id}">${esc(v.name)}</option>`).join("")}</select></div></div>
+        <div class="field"><label>Detalle (opcional)</label><input name="description" maxlength="300" placeholder="Ej.: Shell Biscayne, cambio de aceite…"></div>
+        ${photoBoxHTML(null, true).replace("Foto para el cliente", "Foto del ticket (opcional)").replace("La ve al lado del servicio en su itinerario. JPG o PNG; la achicamos sola.", "Solo la ve el equipo.")}
+        <div class="acts"><button type="button" class="btn" id="mCancel">Cancelar</button><button class="btn primary" type="submit">Guardar gasto</button></div></form>`);
+    const f = $("#exForm"), photo = wirePhotoBox(f);
+    $("#mCancel").addEventListener("click", closeModal);
+    f.addEventListener("submit", async e => {
+      e.preventDefault();
+      const amount = numOrNull(f.amount.value); if (!(amount > 0)) return toast("El monto tiene que ser mayor a 0.", "bad");
+      const btn = $("button[type=submit]", f); btn.disabled = true;
+      try {
+        await assertCanSave();
+        const path = photo.mode === "new" && photo.blob ? await db.uploadTicket("jeito", photo.blob) : null;
+        const chofer = f.payer.value !== "jeito";
+        await db.saveRow("expenses", null, { day: f.day.value, category: f.category.value, amount, paid_by: chofer ? "chofer" : "jeito", payer_driver_id: chofer ? f.payer.value : null, method: f.method.value, vehicle_id: f.vehicle_id.value || null, description: f.description.value.trim() || null, photo_path: path });
+        closeModal(); toast("Gasto guardado.", "ok"); state.logi.month = f.day.value.slice(0, 7); renderExpenses();
+      } catch (err) { toast(explainError(err), "bad"); btn.disabled = false; }
+    });
+  }
+
+  /* ---------- cuenta de cada chofer (mensual) ---------- */
+  async function renderAccounts() {
+    const L = state.logi, c = $("#content"), F = state.fleet;
+    const ym = L.month, from = ym + "-01", to = addDays(addDays(from, 32).slice(0, 7) + "-01", -1);
+    if (!L.acctDriver || !driverById(L.acctDriver)) L.acctDriver = (F.drivers.find(d => d.active) || F.drivers[0] || {}).id || "";
+    let jobs = [], exps = [];
+    try { [jobs, exps] = await Promise.all([db.loadJobs(from, to), db.loadExpenses(from, to)]); } catch (err) { c.innerHTML = logiHead() + `<div class="placeholder"><b>No se pudo cargar</b>${esc(explainError(err))}</div>`; wireLogiTabs(); return; }
+    if (state.view !== "logi" || L.tab !== "acct") return;
+    const d = driverById(L.acctDriver);
+    const mine = jobs.filter(j => j.driver_id === L.acctDriver && j.status === "terminado" && !j.cancelled);
+    const paid = exps.filter(x => !x.voided && x.paid_by === "chofer" && x.payer_driver_id === L.acctDriver);
+    const tJobs = mine.reduce((a, j) => a + Number(j.driver_pay || 0), 0), tExp = paid.reduce((a, x) => a + Number(x.amount), 0);
+    const noPay = mine.filter(j => j.driver_pay == null).length;
+    L.acct = { d, mine, paid, tJobs, tExp, ym };
+    c.innerHTML = `${logiHead()}
+      <div class="pv-head lg-head"><div><h3>Cuenta de ${esc(d ? d.name : "—")}</h3><small>${esc(periodLabel(ym))} · servicios terminados + gastos que pagó él</small></div>
+        <div class="lg-tools"><select id="acDrv" class="s">${F.drivers.map(x => `<option value="${x.id}" ${x.id === L.acctDriver ? "selected" : ""}>${esc(x.name)}${x.active ? "" : " (inactivo)"}</option>`).join("") || `<option value="">Todavía no hay choferes</option>`}</select><input type="month" id="acMonth" value="${esc(ym)}"><button class="btn" id="acXls" ${d ? "" : "disabled"}>⬇ Excel</button></div></div>
+      ${noPay ? `<div class="lg-alert warn">${noPay} servicio${noPay > 1 ? "s" : ""} terminado${noPay > 1 ? "s" : ""} sin pago cargado: completalo${noPay > 1 ? "s" : ""} en el Tablero.</div>` : ""}
+      <div class="two"><div class="card"><h3 class="t">Servicios terminados (${mine.length})</h3><div class="tablewrap"><table class="lg-t"><thead><tr><th>Fecha</th><th>Servicio</th><th>Cliente</th><th class="r">Monto</th></tr></thead>
+        <tbody>${mine.map(j => `<tr><td class="nowrap">${esc(fmtDate(j.day))} ${esc(j.time || "")}</td><td>${esc(j.name_es)}</td><td>Nº ${esc((clientById(j.client_id) || {}).number || "—")}</td><td class="r">${money(j.driver_pay)}</td></tr>`).join("") || `<tr><td colspan="4" class="empty">Ninguno en este mes.</td></tr>`}</tbody></table></div></div>
+      <div class="card"><h3 class="t">Gastos que pagó él (${paid.length})</h3><div class="tablewrap"><table class="lg-t"><thead><tr><th>Fecha</th><th>Qué</th><th>Cómo</th><th class="r">Monto</th></tr></thead>
+        <tbody>${paid.map(x => `<tr><td>${esc(fmtDate(x.day))}</td><td>${esc(EXP_CAT[x.category] || x.category)}</td><td>${esc(x.method)}</td><td class="r">${money(x.amount)}</td></tr>`).join("") || `<tr><td colspan="4" class="empty">Ninguno en este mes.</td></tr>`}</tbody></table></div></div></div>
+      <div class="card lg-total"><div><small>Servicios</small><b>${money(tJobs)}</b></div><i>+</i><div><small>Gastos que pagó él</small><b>${money(tExp)}</b></div><i>=</i><div><small>Total de ${esc(periodLabel(ym))}</small><b class="big">${money(tJobs + tExp)}</b></div>
+        <span class="grow"></span><span class="sub">Él ve exactamente esta cuenta en su celular. El registro de cuándo y cómo se le pagó se suma en la etapa de Financiero.</span></div>`;
+    wireLogiTabs();
+    $("#acDrv").addEventListener("change", e => { L.acctDriver = e.target.value; renderAccounts(); });
+    $("#acMonth").addEventListener("change", e => { if (e.target.value) { L.month = e.target.value; renderAccounts(); } });
+    $("#acXls").addEventListener("click", exportAccount);
+  }
+  function exportAccount() {
+    const A = state.logi.acct; if (!A || !A.d) return;
+    const lines = [["Chofer", A.d.name], ["Mes", periodLabel(A.ym)], [], ["SERVICIOS TERMINADOS"], ["Fecha", "Hora", "Servicio", "Cliente Nº", "Monto US$"]]
+      .concat(A.mine.map(j => [j.day, j.time || "", j.name_es, (clientById(j.client_id) || {}).number || "", j.driver_pay == null ? "" : Number(j.driver_pay)]))
+      .concat([["", "", "", "Subtotal", A.tJobs], [], ["GASTOS QUE PAGÓ ÉL"], ["Fecha", "Qué", "Cómo", "Detalle", "Monto US$"]])
+      .concat(A.paid.map(x => [x.day, (EXP_CAT[x.category] || x.category).replace(/^\S+\s/, ""), x.method, x.description || "", Number(x.amount)]))
+      .concat([["", "", "", "Subtotal", A.tExp], [], ["", "", "", "TOTAL", A.tJobs + A.tExp]]);
+    const csv = "﻿" + lines.map(r => r.map(x => `"${String(x == null ? "" : x).replace(/"/g, '""')}"`).join(";")).join("\r\n");
+    const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
+    a.download = "cuenta-" + cleanUsername(A.d.name.replace(/\s+/g, "-")) + "-" + A.ym + ".csv"; a.click();
+  }
+
+  /* ==========================================================================
+     6a5. CHOFERES Y FLOTA
+     ========================================================================== */
+  async function renderFleet() {
+    const c = $("#content");
+    if (!can("verLogistica")) { c.innerHTML = `<div class="placeholder"><b>Sin acceso</b></div>`; return; }
+    c.innerHTML = `<div class="empty">Cargando…</div>`;
+    let month = [];
+    const ym = miamiToday().slice(0, 7);
+    try { await db.loadFleet(); month = await db.loadJobs(ym + "-01", ym + "-31"); } catch (err) { c.innerHTML = `<div class="placeholder"><b>No se pudo cargar</b>${esc(explainError(err))}<br><br>¿Ya se corrió el SQL de la entrega 1.6 en Supabase?</div>`; return; }
+    if (state.view !== "chof") return;
+    const F = state.fleet, ed = can("editarLogistica");
+    const soon = [];
+    const chk = (what, name, ymd) => { const n = daysUntil(ymd); if (n != null && n <= 30) soon.push(`${what} de <b>${esc(name)}</b> (${n < 0 ? "<span class='bad'>vencido el " + fmtDate(ymd) + "</span>" : fmtDate(ymd) + "/" + ymd.slice(0, 4)})`); };
+    F.drivers.filter(d => d.active).forEach(d => chk("licencia", d.name, d.license_expires));
+    F.vehicles.filter(v => v.active).forEach(v => { chk("seguro", v.name, v.insurance_expires); chk("registro", v.name, v.registration_expires); });
+    const dateCell = ymd => { const n = daysUntil(ymd); return ymd ? `<span class="${n < 0 ? "bad" : n <= 30 ? "warnc" : ""}">${fmtDate(ymd)}/${ymd.slice(0, 4)}</span>` : `<span class="muted">—</span>`; };
+    const cnt = id => month.filter(j => j.driver_id === id && !j.cancelled).length;
+    c.innerHTML = `${soon.length ? `<div class="lg-alert warn">⏰ <b>Vence pronto:</b> ${soon.join(" · ")}. No se puede asignar un chofer o vehículo vencido.</div>` : ""}
+      <div class="two">
+        <div class="card"><h3 class="t">Choferes ${ed ? `<button class="btn sm gold" id="flNewD">+ Nuevo chofer</button>` : ""}</h3><div class="tablewrap"><table class="lg-t"><thead><tr><th>Chofer</th><th>Usuario</th><th>Licencia vence</th><th class="r">Servicios del mes</th><th></th></tr></thead>
+          <tbody id="flD">${F.drivers.map(d => `<tr class="row ${d.active ? "" : "off"}" data-id="${d.id}"><td><span class="who"><span class="av">${esc(initials(d.name))}</span><b>${esc(d.name)}</b></span>${d.phone ? `<span class="sub">${esc(d.phone)}</span>` : ""}</td><td>${esc(d.username || "—")}</td><td>${dateCell(d.license_expires)}</td><td class="r">${cnt(d.id)}</td><td><span class="tag ${d.active ? "t-terminado" : "t-prov"}">${d.active ? "activo" : "inactivo"}</span></td></tr>`).join("") || `<tr><td colspan="5" class="empty">Todavía no hay choferes.${ed ? " Tocá “+ Nuevo chofer”." : ""}</td></tr>`}</tbody></table></div>
+          <div class="note">Cada chofer entra con su usuario y contraseña desde el celular y ve <b>solo sus servicios de hoy y mañana</b>: hora, servicio, pasajero, cuántos son, dónde recogerlos y la nota. No ve precios ni datos internos.</div></div>
+        <div class="card"><h3 class="t">Vehículos ${ed ? `<button class="btn sm gold" id="flNewV">+ Nuevo vehículo</button>` : ""}</h3><div class="tablewrap"><table class="lg-t"><thead><tr><th>Vehículo</th><th>De quién</th><th class="r">Pax</th><th>Seguro</th><th>Registro</th></tr></thead>
+          <tbody id="flV">${F.vehicles.map(v => `<tr class="row ${v.active ? "" : "off"}" data-id="${v.id}"><td><b>${esc(v.name)}</b><span class="sub">${esc([v.plate ? "Patente " + v.plate : "", v.color].filter(Boolean).join(" · ") || "—")}</span></td><td>${v.owner_driver_id ? esc((driverById(v.owner_driver_id) || {}).name || "Chofer") : "Jeito"}</td><td class="r">${v.capacity}</td><td>${dateCell(v.insurance_expires)}</td><td>${dateCell(v.registration_expires)}${v.active ? "" : ` <span class="tag t-prov">inactivo</span>`}</td></tr>`).join("") || `<tr><td colspan="5" class="empty">Todavía no hay vehículos.${ed ? " Tocá “+ Nuevo vehículo”." : ""}</td></tr>`}</tbody></table></div>
+          <div class="note">El pago al chofer por defecto se carga en <b>Proveedores → Traslados</b> (por tramo de pasajeros) y en cada <b>servicio</b> que llevamos nosotros. Al asignar se completa solo y se puede cambiar.</div></div>
+      </div>`;
+    if ($("#flNewD")) $("#flNewD").addEventListener("click", () => driverModal(null));
+    if ($("#flNewV")) $("#flNewV").addEventListener("click", () => vehicleModal(null));
+    $("#flD").addEventListener("click", e => { const tr = e.target.closest("tr[data-id]"); if (tr) driverModal(driverById(tr.dataset.id)); });
+    $("#flV").addEventListener("click", e => { const tr = e.target.closest("tr[data-id]"); if (tr) vehicleModal(vehicleById(tr.dataset.id)); });
+  }
+  function driverModal(d) {
+    const ed = can("editarLogistica"), dis = ed ? "" : "disabled", isNew = !d;
+    openModal(`<h3>${isNew ? "Nuevo chofer" : esc(d.name)}</h3><p>${isNew ? "Se le crea su usuario para entrar desde el celular. Solo va a ver sus servicios." : "Usuario para entrar: <b>" + esc(d.username || "—") + "</b>. Si se olvida la contraseña, se la cambia desde su celular o, si no puede entrar, desde Supabase → Authentication."}</p>
+      <form id="drForm"><div class="grid2">
+        <div class="field"><label>Nombre *</label><input name="name" required value="${esc(d ? d.name : "")}" ${dis}></div>
+        <div class="field"><label>Teléfono</label><input name="phone" value="${esc(d ? d.phone || "" : "")}" placeholder="+1 305…" ${dis}></div></div>
+        ${isNew ? `<div class="grid2"><div class="field"><label>Usuario para entrar *</label><input name="username" required autocomplete="off" placeholder="ej. carlos"><span class="help">Solo letras y números, sin espacios.</span></div>
+        <div class="field"><label>Contraseña *</label><input name="password" type="text" required minlength="${PASSWORD_MIN}" autocomplete="new-password" placeholder="mínimo ${PASSWORD_MIN} caracteres"><span class="help">Pasásela por WhatsApp y que la cambie al entrar.</span></div></div>` : ""}
+        <div class="grid2"><div class="field"><label>Licencia vence</label><input type="date" name="license_expires" value="${esc(d ? d.license_expires || "" : "")}" ${dis}></div>
+        <div class="field"><label>Notas internas</label><input name="notes" value="${esc(d ? d.notes || "" : "")}" ${dis}></div></div>
+        <div class="acts">${ed && !isNew ? `<button type="button" class="btn ghost ${d.active ? "danger" : ""}" id="drToggle">${d.active ? "Desactivar" : "Volver a activar"}</button><span class="grow"></span>` : ""}<button type="button" class="btn" id="mCancel">${ed ? "Cancelar" : "Cerrar"}</button>${ed ? `<button class="btn primary" type="submit">${isNew ? "Crear chofer" : "Guardar"}</button>` : ""}</div></form>`);
+    $("#mCancel").addEventListener("click", closeModal);
+    if (!ed) return;
+    if ($("#drToggle")) $("#drToggle").addEventListener("click", async () => {
+      if (d.active && !confirm("¿Desactivar a " + d.name + "? No va a poder entrar ni recibir servicios. No se borra nada.")) return;
+      try { await db.saveRow("drivers", d, { active: !d.active }); closeModal(); toast(d.active ? "Chofer desactivado." : "Chofer activado.", "ok"); renderFleet(); } catch (err) { toast(explainError(err), "bad"); }
+    });
+    $("#drForm").addEventListener("submit", async e => {
+      e.preventDefault(); const f = e.target, t = k => f[k].value.trim() || null, btn = $("button[type=submit]", f); btn.disabled = true;
+      try {
+        if (isNew) await createDriver({ name: f.name.value.trim(), username: f.username.value, password: f.password.value, phone: t("phone"), license: t("license_expires"), notes: t("notes") });
+        else await db.saveRow("drivers", d, { name: f.name.value.trim(), phone: t("phone"), license_expires: t("license_expires"), notes: t("notes") });
+        closeModal(); toast(isNew ? "Chofer creado. Ya puede entrar con su usuario." : "Guardado.", "ok"); renderFleet();
+      } catch (err) { toast(err.conflict ? "Otra persona cambió este chofer recién. Cerrá y volvé a abrir." : explainError(err), "bad"); btn.disabled = false; }
+    });
+  }
+  // el usuario del chofer se crea con una conexión aparte (no toca la sesión de quien lo carga) y se registra como chofer
+  async function createDriver({ name, username, password, phone, license, notes }) {
+    const u = cleanUsername(username);
+    if (!u) throw new Error("Escribí un usuario (solo letras y números).");
+    if (String(password || "").length < PASSWORD_MIN) throw new Error("La contraseña tiene que tener al menos " + PASSWORD_MIN + " caracteres.");
+    await assertCanSave();
+    const c = window.JEITO_CONFIG;
+    const tmp = window.supabase.createClient(cleanUrl(c.SUPABASE_URL), c.SUPABASE_ANON_KEY, { auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false } });
+    const { data, error } = await tmp.auth.signUp({ email: emailFor(u), password, options: { data: { username: u, display_name: name, role: "ventas", driver: true } } });
+    if (error) throw error;
+    const newId = data.user && data.user.id;
+    if (!newId) throw new Error("Supabase no devolvió el usuario nuevo. Revisá que en Authentication esté desactivado 'Confirm email'.");
+    try { await tmp.auth.signOut(); } catch (e) { }
+    const id = await db.rpcOk("register_driver", { p_user: newId, p_name: name, p_username: u, p_phone: phone, p_license: license });
+    if (notes) { await db.loadFleet(); const d = driverById(id); if (d) await db.saveRow("drivers", d, { notes }); }
+  }
+  function vehicleModal(v) {
+    const ed = can("editarLogistica"), dis = ed ? "" : "disabled", isNew = !v, F = state.fleet;
+    openModal(`<h3>${isNew ? "Nuevo vehículo" : esc(v.name)}</h3><p>La flota es mixta: elegí si es de Jeito o de un chofer.</p>
+      <form id="vhForm"><div class="grid2">
+        <div class="field"><label>Nombre *</label><input name="name" required value="${esc(v ? v.name : "")}" placeholder="Ej.: Van Ford Transit" ${dis}></div>
+        <div class="field"><label>Pasajeros que entran *</label><input name="capacity" type="number" min="1" max="60" required value="${esc(v ? v.capacity : "")}" ${dis}></div></div>
+        <div class="grid3"><div class="field"><label>Patente</label><input name="plate" value="${esc(v ? v.plate || "" : "")}" ${dis}></div>
+        <div class="field"><label>Color</label><input name="color" value="${esc(v ? v.color || "" : "")}" ${dis}></div>
+        <div class="field"><label>De quién es</label><select name="owner" ${dis}><option value="">Jeito</option>${F.drivers.filter(d => d.active || (v && d.id === v.owner_driver_id)).map(d => `<option value="${d.id}" ${v && v.owner_driver_id === d.id ? "selected" : ""}>${esc(d.name)} (chofer)</option>`).join("")}</select></div></div>
+        <div class="grid2"><div class="field"><label>Seguro vence</label><input type="date" name="insurance_expires" value="${esc(v ? v.insurance_expires || "" : "")}" ${dis}></div>
+        <div class="field"><label>Registro vence</label><input type="date" name="registration_expires" value="${esc(v ? v.registration_expires || "" : "")}" ${dis}></div></div>
+        <div class="field"><label>Notas internas</label><input name="notes" value="${esc(v ? v.notes || "" : "")}" ${dis}></div>
+        <div class="acts">${ed && !isNew ? `<button type="button" class="btn ghost ${v.active ? "danger" : ""}" id="vhToggle">${v.active ? "Desactivar" : "Volver a activar"}</button><span class="grow"></span>` : ""}<button type="button" class="btn" id="mCancel">${ed ? "Cancelar" : "Cerrar"}</button>${ed ? `<button class="btn primary" type="submit">${isNew ? "Crear vehículo" : "Guardar"}</button>` : ""}</div></form>`);
+    $("#mCancel").addEventListener("click", closeModal);
+    if (!ed) return;
+    if ($("#vhToggle")) $("#vhToggle").addEventListener("click", async () => {
+      try { await db.saveRow("vehicles", v, { active: !v.active }); closeModal(); toast(v.active ? "Vehículo desactivado." : "Vehículo activado.", "ok"); renderFleet(); } catch (err) { toast(explainError(err), "bad"); }
+    });
+    $("#vhForm").addEventListener("submit", async e => {
+      e.preventDefault(); const f = e.target, t = k => f[k].value.trim() || null;
+      const cap = parseInt(f.capacity.value, 10); if (!(cap >= 1 && cap <= 60)) return toast("La capacidad tiene que ser entre 1 y 60.", "bad");
+      try {
+        await db.saveRow("vehicles", v, { name: f.name.value.trim(), capacity: cap, plate: t("plate"), color: t("color"), owner_driver_id: f.owner.value || null, insurance_expires: t("insurance_expires"), registration_expires: t("registration_expires"), notes: t("notes") });
+        closeModal(); toast(isNew ? "Vehículo creado." : "Guardado.", "ok"); renderFleet();
+      } catch (err) { toast(err.conflict ? "Otra persona cambió este vehículo recién. Cerrá y volvé a abrir." : explainError(err), "bad"); }
+    });
+  }
+
+  /* ==========================================================================
+     6a6. PANEL DEL CHOFER (celular)
+     Solo usa funciones de la base que devuelven SUS servicios.
+     ========================================================================== */
+  async function loadDriverHome() { const { data, error } = await state.supabase.rpc("driver_home"); if (error) throw error; return data; }
+  function renderDriver() {
+    const D = state.driver, me = D.home.me || {}, tab = D.tab || "jobs";
+    const t = (k, l) => `<button data-t="${k}" class="${tab === k ? "on" : ""}">${l}</button>`;
+    $("#app").innerHTML = `<div class="drv">
+      <header class="drv-h"><div class="drv-top"><img src="../roteiro/logo-blanco.png" alt="Jeito Miami" onerror="this.outerHTML='<b class=drv-wm>JEI<i>TO</i> MIAMI</b>'"><button id="drvOut">Salir</button></div>
+        <h1>Hola, ${esc(String(me.name || "").split(" ")[0])}</h1><small>${esc(cap1(dayLong(D.home.today)))} · hora de Miami</small></header>
+      <nav class="drv-tabs" id="drvTabs">${t("jobs", "Mis servicios")}${t("exp", "Cargar gasto")}${t("acct", "Mi cuenta")}</nav>
+      <main id="drvBody"></main></div>`;
+    $("#drvOut").addEventListener("click", () => logout());
+    clearInterval(D.timer); D.timer = setInterval(() => { if (state.driver && (state.driver.tab || "jobs") === "jobs" && !document.hidden) drvRefresh(false); }, 60000);
+    $("#drvTabs").addEventListener("click", e => { const b = e.target.closest("button[data-t]"); if (!b) return; D.tab = b.dataset.t; renderDriver(); });
+    if (tab === "exp") return drvExpense();
+    if (tab === "acct") return drvAccount();
+    return drvJobs();
+  }
+  function drvJobs() {
+    const D = state.driver, H = D.home, day = D.day === "manana" ? addDays(H.today, 1) : H.today;
+    const jobs = (H.jobs || []).filter(j => j.day === day);
+    const nT = (H.jobs || []).filter(j => j.day === addDays(H.today, 1)).length;
+    const btn = j => {
+      if (j.status === "pendiente") return `<button class="btn primary" data-a="seen">✓ Lo vi</button>`;
+      if (j.day !== H.today) return `<span class="drv-mut">Se empieza el día del servicio</span>`;
+      if (j.status === "visto") return `<button class="btn primary" data-a="en_camino">🚐 Salí</button>`;
+      if (j.status === "en_camino") return `<button class="btn ok" data-a="a_bordo">👥 Pasajeros a bordo</button>`;
+      if (j.status === "a_bordo") return `<button class="btn ok" data-a="terminado">✓ Terminé</button>`;
+      return "";
+    };
+    const tag = j => j.status === "terminado" ? `<span class="tag t-terminado">✓ Terminado</span>` : j.status === "pendiente" ? `<span class="tag t-pendiente">Nuevo</span>` : `<span class="tag t-${j.status}">${esc(JOB_ST[j.status])}</span>`;
+    $("#drvBody").innerHTML = `<div id="drvJobs"><div class="drv-days"><button data-d="hoy" class="${D.day !== "manana" ? "on" : ""}">Hoy</button><button data-d="manana" class="${D.day === "manana" ? "on" : ""}">Mañana${nT ? " · " + nT : ""}</button><button class="drv-ref" id="drvRef" title="Actualizar">↻</button></div>
+      ${jobs.map(j => `<div class="drv-job ${j.status === "terminado" ? "done" : ""}" data-id="${j.id}">
+        <div class="h"><span class="t">${esc(j.time || "—")}</span>${tag(j)}</div>
+        <div class="b"><div class="n">${esc(j.name)}</div>
+          ${j.change ? `<div class="drv-chg">↻ Cambió: ${esc(j.change)}</div>` : ""}
+          <div class="ln"><i>👤</i>${esc(j.client || "—")} · ${j.pax} pasajero${j.pax === 1 ? "" : "s"}</div>
+          ${j.pickup ? `<div class="ln"><i>📍</i>Recoger en: ${esc(j.pickup)}</div>` : ""}${j.dropoff ? `<div class="ln"><i>🏁</i>Llevar a: ${esc(j.dropoff)}</div>` : ""}
+          ${j.vehicle ? `<div class="ln"><i>🚐</i>${esc(j.vehicle)}</div>` : ""}
+          ${j.note ? `<div class="drv-note">📝 ${esc(j.note)}</div>` : ""}
+          ${j.problem ? `<div class="drv-prob">⚠️ Avisaste: ${esc(j.problem)}</div>` : ""}</div>
+        ${j.status !== "terminado" ? `<div class="act">${btn(j)}<button class="btn drv-pb" data-a="problem">⚠ Problema</button></div>` : ""}</div>`).join("") || `<div class="drv-empty">No tenés servicios ${D.day === "manana" ? "mañana" : "hoy"}. 🙌</div>`}
+      <div class="drv-fab"><button class="btn gold" id="drvGoExp">+ Cargar gasto</button></div></div>`;
+    $("#drvBody").querySelector(".drv-days").addEventListener("click", e => { const b = e.target.closest("button[data-d]"); if (!b) return; D.day = b.dataset.d; drvJobs(); });
+    $("#drvRef").addEventListener("click", () => drvRefresh(true));
+    $("#drvGoExp").addEventListener("click", () => { D.tab = "exp"; renderDriver(); });
+    $("#drvJobs").addEventListener("click", async e => {
+      const b = e.target.closest("button[data-a]"); if (!b) return; const id = b.closest(".drv-job").dataset.id; b.disabled = true;
+      try {
+        if (b.dataset.a === "seen") await db.rpcOk("driver_seen", { p_job: id });
+        else if (b.dataset.a === "problem") { const n = prompt("¿Qué pasa? (lo ven enseguida en Mendoza)"); if (n == null || !n.trim()) { b.disabled = false; return; } await db.rpcOk("driver_problem", { p_job: id, p_note: n.trim() }); toast("Avisado. Ya lo ven en Mendoza.", "ok"); }
+        else await db.rpcOk("driver_step", { p_job: id, p_to: b.dataset.a });
+        await drvRefresh(false);
+      } catch (err) { toast(explainError(err), "bad"); b.disabled = false; }
+    });
+  }
+  async function drvRefresh(showToast) {
+    try { state.driver.home = await loadDriverHome(); if ((state.driver.tab || "jobs") === "jobs" && $("#drvBody")) drvJobs(); if (showToast) toast("Actualizado.", "ok"); }
+    catch (err) { toast(explainError(err), "bad"); }
+  }
+  function drvExpense() {
+    const D = state.driver, H = D.home, methods = H.methods && H.methods.length ? H.methods : ["Efectivo"];
+    const todayVeh = ((H.jobs || []).find(j => j.day === H.today && j.vehicle) || {}).vehicle;
+    const vDef = (H.vehicles || []).find(v => v.name === todayVeh);
+    const seg = (name, opts, cur, cls) => `<div class="seg ${cls || ""}" data-n="${name}">${opts.map(([v, l]) => `<button type="button" data-v="${v}" class="${v === cur ? "on" : ""}">${l}</button>`).join("")}</div><input type="hidden" name="${name}" value="${cur}">`;
+    $("#drvBody").innerHTML = `<form id="dxForm" class="drv-form">
+      <div class="f"><label>¿Qué fue?</label>${seg("category", Object.entries(EXP_CAT).map(([k, l]) => [k, k === "estacionamiento" ? "🅿 Estacion." : l]), "nafta", "c3")}</div>
+      <div class="f"><label>Monto (US$)</label><input name="amount" inputmode="decimal" placeholder="0,00" required></div>
+      <div class="f"><label>¿Quién lo pagó?</label>${seg("paid_by", [["chofer", "Yo (me lo devuelven)"], ["jeito", "Jeito"]], "chofer")}</div>
+      <div class="f"><label>¿Cómo se pagó?</label>${methods.length === 1 ? `<div class="drv-fixed">${esc(methods[0])}</div><input type="hidden" name="method" value="${esc(methods[0])}">` : `<select name="method">${methods.map(m => `<option>${esc(m)}</option>`).join("")}</select>`}</div>
+      <div class="f"><label>Vehículo</label><select name="vehicle"><option value="">—</option>${(H.vehicles || []).map(v => `<option value="${v.id}" ${vDef && vDef.id === v.id ? "selected" : ""}>${esc(v.name)}</option>`).join("")}</select></div>
+      <div class="f"><label>¿De qué servicio? (opcional)</label><select name="job"><option value="">Ninguno</option>${(H.recent || []).map(r => `<option value="${r.id}">${esc(r.label)}</option>`).join("")}</select></div>
+      <div class="f"><label>Detalle (opcional)</label><input name="description" maxlength="300" placeholder="Ej.: SunPass, Shell Biscayne…"></div>
+      <div class="f"><label>Foto del ticket (opcional)</label><label class="drv-photo" for="dxPhoto"><span id="dxPhState">📷 Sacar foto</span></label><input type="file" id="dxPhoto" accept="image/*" capture="environment" hidden></div>
+      <div class="drv-fab"><button class="btn primary" type="submit">Guardar gasto</button></div></form>`;
+    const f = $("#dxForm"); let blob = null;
+    f.addEventListener("click", e => { const b = e.target.closest(".seg button"); if (!b) return; const s = b.closest(".seg"); $$("button", s).forEach(x => x.classList.toggle("on", x === b)); f[s.dataset.n].value = b.dataset.v; });
+    $("#dxPhoto").addEventListener("change", async e => {
+      const file = e.target.files && e.target.files[0]; if (!file) return;
+      try { blob = await shrinkPhoto(file, 1600); $("#dxPhState").textContent = "✓ Foto lista (" + Math.round(blob.size / 1024) + " KB) · tocá para cambiarla"; } catch (err) { toast("No se pudo leer esa foto. Probá de nuevo.", "bad"); }
+    });
+    f.addEventListener("submit", async e => {
+      e.preventDefault();
+      const amount = numOrNull(f.amount.value); if (!(amount > 0)) return toast("Poné el monto.", "bad");
+      const btn = $("button[type=submit]", f); btn.disabled = true; btn.textContent = "Guardando…";
+      try {
+        await assertCanSave();
+        const path = blob ? await db.uploadTicket(H.me.id, blob) : null;
+        await db.rpcOk("driver_add_expense", { p_category: f.category.value, p_amount: amount, p_paid_by: f.paid_by.value, p_method: f.method.value, p_vehicle: f.vehicle.value || null, p_job: f.job.value || null, p_description: f.description.value.trim() || null, p_photo: path });
+        toast("Gasto guardado. " + (f.paid_by.value === "chofer" ? "Se suma a tu cuenta." : "Lo pagó Jeito."), "ok");
+        drvExpense();
+      } catch (err) { toast(explainError(err), "bad"); btn.disabled = false; btn.textContent = "Guardar gasto"; }
+    });
+  }
+  async function drvAccount() {
+    const D = state.driver, H = D.home, cur = H.today.slice(0, 7), prev = addDays(cur + "-01", -1).slice(0, 7);
+    D.month = D.month || cur;
+    $("#drvBody").innerHTML = `<div class="drv-empty">Cargando…</div>`;
+    let A; try { const r = await state.supabase.rpc("driver_account", { p_month: D.month + "-01" }); if (r.error) throw r.error; A = r.data; } catch (err) { $("#drvBody").innerHTML = `<div class="drv-empty">${esc(explainError(err))}</div>`; return; }
+    if ((D.tab || "jobs") !== "acct") return;
+    const jobs = A.jobs || [], exps = A.expenses || [], mine = exps.filter(x => x.paid_by === "chofer");
+    const tJ = jobs.reduce((a, j) => a + Number(j.pay || 0), 0), tE = mine.reduce((a, x) => a + Number(x.amount), 0);
+    const items = jobs.map(j => ({ d: j.day, l: fmtDate(j.day) + " " + j.name, v: j.pay == null ? "a definir" : money(j.pay), m: false }))
+      .concat(exps.map(x => ({ d: x.day, l: fmtDate(x.day) + " " + (EXP_CAT[x.category] || x.category).replace(/^\S+\s/, "") + (x.paid_by === "chofer" ? " (pagué yo)" : " (pagó Jeito)"), v: x.paid_by === "chofer" ? money(x.amount) : "no suma", m: x.paid_by !== "chofer" })))
+      .sort((a, b) => b.d.localeCompare(a.d));
+    $("#drvBody").innerHTML = `<div class="drv-days"><button data-m="${cur}" class="${D.month === cur ? "on" : ""}">${esc(periodLabel(cur))}</button><button data-m="${prev}" class="${D.month === prev ? "on" : ""}">${esc(periodLabel(prev))}</button></div>
+      <div class="drv-card"><div class="l"><span>Servicios terminados (${jobs.length})</span><b>${money(tJ)}</b></div><div class="l"><span>Gastos que pagué yo (${mine.length})</span><b>${money(tE)}</b></div><div class="l big"><span>Total</span><span>${money(tJ + tE)}</span></div></div>
+      <div class="drv-card"><b class="drv-cap">DETALLE</b>${items.map(i => `<div class="l ${i.m ? "mut" : ""}"><span>${esc(i.l)}</span><span>${esc(i.v)}</span></div>`).join("") || `<div class="l mut"><span>Todavía nada este mes.</span></div>`}</div>
+      <div class="drv-card mut">Es la misma cuenta que ven en Mendoza. Si ves algo raro, avisales.</div>
+      <form class="drv-card" id="dpForm"><b class="drv-cap">CAMBIAR MI CONTRASEÑA</b><input name="p1" type="password" minlength="${PASSWORD_MIN}" required autocomplete="new-password" placeholder="Nueva (mínimo ${PASSWORD_MIN})"><input name="p2" type="password" minlength="${PASSWORD_MIN}" required autocomplete="new-password" placeholder="Repetir"><button class="btn" type="submit">Cambiar</button></form>`;
+    $("#drvBody").querySelector(".drv-days").addEventListener("click", e => { const b = e.target.closest("button[data-m]"); if (!b) return; D.month = b.dataset.m; drvAccount(); });
+    $("#dpForm").addEventListener("submit", async e => {
+      e.preventDefault(); const f = e.target;
+      if (f.p1.value.length < PASSWORD_MIN) return toast("Mínimo " + PASSWORD_MIN + " caracteres.", "bad");
+      if (f.p1.value !== f.p2.value) return toast("Las contraseñas no coinciden.", "bad");
+      try { await db.changeMyPassword(f.p1.value); toast("Contraseña cambiada.", "ok"); f.reset(); } catch (err) { toast(explainError(err), "bad"); }
+    });
+  }
+
+  /* ==========================================================================
      6b. ADMINISTRACIÓN
      ========================================================================== */
   const PERMS = [
     ["Acta de clientes", "y", "y", "y", "r"], ["Itinerarios", "y", "y", "y", "r"], ["Banco de reservas", "y", "y", "y", "r"],
-    ["Proveedores y servicios", "y", "n", "y", "r"], ["Logística", "y", "r", "y", "y"], ["Choferes y flota", "y", "n", "y", "y"], ["Financiero", "y", "n", "n", "y"],
+    ["Proveedores y servicios", "y", "n", "y", "r"], ["Logística", "y", "n", "y", "r"], ["Choferes y flota", "y", "n", "y", "r"], ["Financiero", "y", "n", "n", "y"],
     ["Cobranzas", "y", "n", "n", "n"], ["Estadísticas", "y", "r", "n", "n"], ["Administración", "y", "n", "n", "n"]
   ];
   async function renderAdmin() {
@@ -2023,7 +2655,7 @@
         <div class="card"><h3 class="t">Qué puede hacer cada rol</h3>
           <div class="perm"><div class="h">Módulo</div><div class="h">Dirección</div><div class="h">Ventas</div><div class="h">Operac.</div><div class="h">Financ.</div>
           ${PERMS.map(r => `<div>${r[0]}</div>` + r.slice(1).map(x => `<div class="${x}">${x === "y" ? "✓" : x === "r" ? "ver" : "—"}</div>`).join("")).join("")}</div>
-          <div class="note">"ver" = puede mirar pero no cambiar. Estas reglas viven en la base de datos (RLS), no solo en la pantalla. Los choferes se agregan en la etapa 8.</div></div>
+          <div class="note">"ver" = puede mirar pero no cambiar. Estas reglas viven en la base de datos (RLS), no solo en la pantalla. Los choferes no son usuarios del equipo: se cargan en Choferes y flota y solo ven sus propios servicios.</div></div>
       </div>
       <div class="stack">
         <div class="card" id="zonesCard"></div>
@@ -2032,7 +2664,7 @@
         <div class="card" id="settingsCard"></div>
         <div class="card" id="systemCard"></div>
       </div></div>`;
-    renderUsersCard(); renderListCard("zonesCard", "zones", "Zonas de Miami", state.zones, "Se usan para las tarifas de choferes y para sugerir la zona de cada servicio en Logística.");
+    renderUsersCard(); db.loadFleet().then(() => { if (state.view === "admin") renderUsersCard(); }).catch(() => { }); renderListCard("zonesCard", "zones", "Zonas de Miami", state.zones, "Se usan para las tarifas de choferes y para sugerir la zona de cada servicio en Logística.");
     renderListCard("typesCard", "service_types", "Tipos de servicio", state.serviceTypes, "Clasifican los servicios de los proveedores (etapa 3).");
     renderMethodsCard(); renderSettingsCard(); renderSystemCard();
   }
@@ -2040,7 +2672,7 @@
   function renderUsersCard() {
     const el = $("#usersCard"); if (!el) return;
     el.innerHTML = `<h3 class="t">Usuarios <button class="btn sm gold" id="btnNewUser">+ Nuevo usuario</button></h3>
-      <ul class="list">${state.users.map(u => `<li class="${u.active ? "" : "off"}" data-id="${u.id}"><div class="grow"><b>${esc(u.display_name)}</b><small> · ${esc(u.username)}${u.id === state.me.id ? " · sos vos" : ""}</small></div><span class="role ${u.role} ${u.active ? "" : "off"}">${esc(ROLES[u.role] || u.role)}${u.active ? "" : " · inactivo"}</span><button class="btn sm" data-act="edit">Editar</button>${u.id === state.me.id ? "" : `<button class="btn sm" data-act="toggle">${u.active ? "Desactivar" : "Activar"}</button>`}</li>`).join("")}</ul>
+      <ul class="list">${state.users.filter(u => !((state.fleet || {}).drivers || []).some(d => d.user_id === u.id)).map(u => `<li class="${u.active ? "" : "off"}" data-id="${u.id}"><div class="grow"><b>${esc(u.display_name)}</b><small> · ${esc(u.username)}${u.id === state.me.id ? " · sos vos" : ""}</small></div><span class="role ${u.role} ${u.active ? "" : "off"}">${esc(ROLES[u.role] || u.role)}${u.active ? "" : " · inactivo"}</span><button class="btn sm" data-act="edit">Editar</button>${u.id === state.me.id ? "" : `<button class="btn sm" data-act="toggle">${u.active ? "Desactivar" : "Activar"}</button>`}</li>`).join("")}</ul>
       <div class="note">Al crear un usuario acá se crea también su acceso real (usuario y contraseña). Si alguien olvida la contraseña, dirección la reinicia desde el panel de Supabase → Authentication → Users → "…" → Reset password (o le manda una nueva desde "Send password recovery"); ver la guía.</div>`;
     $("#btnNewUser").addEventListener("click", () => userModal(null));
     el.querySelector("ul").addEventListener("click", async e => {
@@ -2217,7 +2849,11 @@
     setSync("busy", "Cargando…");
     try {
       await loadProfile();
-      if (!state.me) { render(); return; }
+      if (!state.me) {
+        // ¿es un chofer? (los choferes no son usuarios del equipo: solo ven lo suyo)
+        try { state.driver = { home: await loadDriverHome(), tab: "jobs", day: "hoy" }; } catch (e) { state.driver = null; }
+        render(); setSync("ok", "Conectado"); return;
+      }
       await db.loadBase();
       if (can("verClientes")) await db.loadClients();
       if (!can("verClientes")) state.view = can("admin") ? "admin" : "perfil";
@@ -2241,7 +2877,7 @@
     state.supabase.auth.onAuthStateChange((event, session) => {
       const had = !!state.session; state.session = session || null;
       if (event === "SIGNED_IN" && !had) afterLogin();
-      if (event === "SIGNED_OUT") { state.me = null; render(); }
+      if (event === "SIGNED_OUT") { state.me = null; if (state.driver) clearInterval(state.driver.timer); state.driver = null; render(); }
     });
     if (state.session) {
       const last = readActivity();
