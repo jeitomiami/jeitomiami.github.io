@@ -17,7 +17,7 @@
   /* ==========================================================================
      1. CONSTANTES Y ESTADO
      ========================================================================== */
-  const APP_VERSION = "1.9.0";
+  const APP_VERSION = "1.10.0";
 
   // Seguridad de la sesión
   const PASSWORD_MIN = 8;                       // largo mínimo de contraseña
@@ -46,6 +46,7 @@
     editarLogistica: ["direccion", "operaciones"],
     verFinanzas:     ["direccion", "operador_financiero"],
     editarFinanzas:  ["direccion"],
+    verEstadisticas: ["direccion"],
     admin:           ["direccion"]
   };
 
@@ -89,6 +90,7 @@
     prov: { tab: "prov", edit: null, dirty: false, q: "", month: currentPeriod(), showOff: false },
     logi: { tab: "board", range: "hoy", day: null, month: null, jobs: [], expenses: [], expFilter: "", acctDriver: "" },
     fleet: null,         // choferes y vehículos
+    stats: { year: null, basis: "venta", tab: "ven", d: null, table: false },
     fin: { month: null, tab: "res", S: null, moves: [], q: "", cobF: "due", movG: "", movAcc: "", movAll: "", open: null },
     driver: null,        // si quien entró es un chofer: {home, tab, day}
     itin: { clientId: null, baseId: null, versions: [], work: null, recover: null, dirty: false, token: null, list: null, filters: { q: "", status: "" }, catCache: {}, trfCache: {} },
@@ -409,11 +411,11 @@
     { id: "prov", label: "Proveedores", icon: "M4 4h16v16H4z M4 9h16M9 9v11", need: "verProveedores" },
     { group: "Dinero" },
     { id: "fin", label: "Finanzas", icon: "M3 6h18v12H3z M12 9a3 3 0 1 0 0 6a3 3 0 0 0 0-6z", need: "verFinanzas" },
-    { id: "stats", label: "Estadísticas", icon: "M5 20V10M12 20V4M19 20v-7", soon: "etapa 9" },
+    { id: "stats", label: "Estadísticas", icon: "M5 20V10M12 20V4M19 20v-7", need: "verEstadisticas" },
     { group: "Sistema" },
     { id: "admin", label: "Administración", icon: "M12 9a3 3 0 1 0 0 6a3 3 0 0 0 0-6z M12 2v3M12 19v3M2 12h3M19 12h3", need: "admin" }
   ];
-  const TITLES = { acta: "Acta de clientes", itin: "Itinerarios", prov: "Proveedores y servicios", logi: "Logística", chof: "Choferes y flota", fin: "Finanzas", admin: "Administración", perfil: "Mi usuario" };
+  const TITLES = { acta: "Acta de clientes", itin: "Itinerarios", prov: "Proveedores y servicios", logi: "Logística", chof: "Choferes y flota", fin: "Finanzas", stats: "Estadísticas", admin: "Administración", perfil: "Mi usuario" };
 
   function shellHTML() {
     const nav = NAV.map(n => {
@@ -470,6 +472,7 @@
     if (state.view === "logi") return renderLogi();
     if (state.view === "chof") return renderFleet();
     if (state.view === "fin") return renderFin();
+    if (state.view === "stats") return renderStats();
     if (state.view === "perfil") return renderPerfil();
     c.innerHTML = `<div class="placeholder"><b>En construcción</b></div>`;
   }
@@ -3385,12 +3388,216 @@
   }
 
   /* ==========================================================================
+     6a8. ESTADÍSTICAS (1.10) — solo Dirección. Los números los calcula la base
+     (stats_data); acá solo se muestran.
+     ========================================================================== */
+  const ST_TABS = [["ven", "Ventas"], ["com", "Comercial"], ["ori", "Origen"], ["svc", "Servicios"]];
+  function stN(x) { return Number(x) || 0; }
+  function stUsd(n) { const r = Math.round(stN(n)); return (r < 0 ? "− " : "") + "US$ " + Math.abs(r).toLocaleString("es-AR"); }
+  function stInt(n) { return Math.round(stN(n)).toLocaleString("es-AR"); }
+  function stCompact(n) {
+    const v = stN(n), a = Math.abs(v), s = v < 0 ? "− " : "";
+    if (a >= 1e6) return s + (Math.round(a / 1e5) / 10).toLocaleString("es-AR") + " M";
+    if (a >= 1000) return s + (Math.round(a / 100) / 10).toLocaleString("es-AR") + " mil";
+    return s + Math.round(a).toLocaleString("es-AR");
+  }
+  function stPct(a, b) { return stN(b) ? Math.round(stN(a) / stN(b) * 100) : 0; }
+  function stNice(v) {                       // tope "redondo" para el eje
+    if (!(v > 0)) return 1000;
+    const p = Math.pow(10, Math.floor(Math.log10(v)));
+    for (const k of [1, 1.2, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10]) if (k * p >= v) return k * p;
+    return 10 * p;
+  }
+  // comparación con el año anterior (o con el mismo período, si es el año en curso)
+  function stDelta(cur, prev, base, pts, same) {
+    const y = state.stats.d.year - 1;
+    if (!stN(base)) return `<em class="st-d none">Sin datos de ${y} para comparar</em>`;
+    const lbl = "vs. " + y + (same ? "*" : "");
+    const d = pts ? Math.round(stN(cur) - stN(prev)) : Math.round((stN(cur) - stN(prev)) / Math.abs(stN(prev) || 1) * 100);
+    if (!d) return `<em class="st-d eq">= igual ${lbl}</em>`;
+    return `<em class="st-d ${d > 0 ? "up" : "dn"}">${d > 0 ? "▲" : "▼"} ${Math.abs(d)}${pts ? (Math.abs(d) === 1 ? " punto" : " puntos") : "%"} <span>${lbl}</span></em>`;
+  }
+  function stSameNote(same, base) {
+    if (!same || !stN(base)) return "";
+    const t = miamiToday(), y = state.stats.d.year - 1;
+    return `<p class="st-note st-cmp">* Comparado con el mismo período de ${y}: del 1 de enero al ${+t.slice(8, 10)} de ${MESES[+t.slice(5, 7) - 1]}.</p>`;
+  }
+  function stKpi(label, value, delta, sub) { return `<div class="st-kpi"><small>${label}</small><b>${value}</b>${delta || ""}${sub ? `<span class="st-sub">${sub}</span>` : ""}</div>`; }
+  function stCard(title, aside, body, cls) { return `<section class="st-card ${cls || ""}"><header><h3>${title}</h3>${aside ? `<span>${aside}</span>` : ""}</header>${body}</section>`; }
+  function stBars(rows, opt) {               // barras horizontales: una sola serie, valor en la punta
+    opt = opt || {};
+    if (!rows.length) return `<div class="st-empty">${opt.empty || "Sin datos en este período."}</div>`;
+    const mx = Math.max(...rows.map(r => stN(r.v)), 0) || 1;
+    return `<div class="st-hbs">${rows.map(r => `<div class="st-hb" title="${esc(r.title || (r.name + ": " + r.label))}"><div class="nm"><b>${esc(r.name)}</b>${r.sub ? `<small>${esc(r.sub)}</small>` : ""}</div>
+      <div class="tr"><i style="width:${Math.max(1.5, stN(r.v) / mx * 100)}%"></i></div><div class="v">${esc(r.label != null ? r.label : stInt(r.v))}</div></div>`).join("")}</div>`;
+  }
+  function stInsight(t) { return t ? `<p class="st-insight"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-4 10.5c.8.8 1 1.5 1 2.5h6c0-1 .2-1.7 1-2.5A6 6 0 0 0 12 3z"/></svg><span>${t}</span></p>` : ""; }
+
+  async function renderStats() {
+    const c = $("#content"), S = state.stats;
+    if (!can("verEstadisticas")) { c.innerHTML = `<div class="placeholder"><b>Sin acceso</b>Estadísticas es solo para Dirección.</div>`; return; }
+    if (!S.year) S.year = +miamiToday().slice(0, 4);
+    if (!S.d) c.innerHTML = `<div class="empty">Cargando estadísticas…</div>`;
+    else { const r = $("#stRoot"); if (r) r.classList.add("st-busy"); }
+    try {
+      const d = await db.rpcRead("stats_data", { p_year: S.year, p_basis: S.basis });
+      if (!d || !d.months) throw new Error("La base no devolvió los datos.");
+      S.d = d;
+    } catch (err) {
+      S.d = null;
+      c.innerHTML = `<div class="placeholder"><b>No se pudieron cargar las estadísticas</b>${esc(explainError(err))}<br><br>¿Ya se corrió el SQL de la entrega 1.10 en Supabase?</div>`; return;
+    }
+    if (state.view !== "stats") return;
+    drawStats();
+  }
+
+  function drawStats() {
+    const c = $("#content"), S = state.stats, d = S.d;
+    const years = (d.years || []).includes(S.year) ? d.years : [S.year].concat(d.years || []);
+    const body = S.tab === "com" ? stComHTML(d) : S.tab === "ori" ? stOriHTML(d) : S.tab === "svc" ? stSvcHTML(d) : stVenHTML(d);
+    const basisOn = S.tab === "ven" || S.tab === "svc";
+    c.innerHTML = `<div id="stRoot" class="stx"><div class="st-top">
+        <div class="subtabs st-tabs" role="tablist">${ST_TABS.map(([k, l]) => `<button role="tab" aria-selected="${S.tab === k}" data-t="${k}" class="${S.tab === k ? "on" : ""}">${l}</button>`).join("")}</div>
+        <div class="st-filters"><select id="stYear" aria-label="Año">${years.map(y => `<option value="${y}" ${y === S.year ? "selected" : ""}>Año ${y}</option>`).join("")}</select>
+          ${basisOn ? `<select id="stBasis" aria-label="Cómo se cuentan las ventas"><option value="venta" ${S.basis === "venta" ? "selected" : ""}>Por fecha de venta</option><option value="viaje" ${S.basis === "viaje" ? "selected" : ""}>Por fecha del viaje</option></select>` : ""}
+          <button class="btn" id="stCsv">Exportar a Excel</button></div></div>
+      ${body}</div>`;
+    const root = $("#stRoot");
+    root.addEventListener("click", stClick);
+    $("#stYear").addEventListener("change", e => { S.year = +e.target.value; renderStats(); });
+    if ($("#stBasis")) $("#stBasis").addEventListener("change", e => { S.basis = e.target.value; renderStats(); });
+    $("#stCsv").addEventListener("click", stExport);
+    stWireChart();
+  }
+  function stClick(e) {
+    const S = state.stats, t = e.target.closest("[data-t]");
+    if (t && t.closest(".st-tabs")) { S.tab = t.dataset.t; return drawStats(); }
+    if (e.target.closest("#stTable")) { S.table = !S.table; return drawStats(); }
+  }
+
+  /* ---------- Ventas ---------- */
+  function stVenHTML(d) {
+    const S = state.stats, T = d.totals, P = d.prev, y = d.year, cur = +miamiToday().slice(0, 4), mNow = +miamiToday().slice(5, 7);
+    const sp = d.sales_same_period, ticket = T.viajes ? T.vendido / T.viajes : 0, pTicket = P.viajes ? P.vendido / P.viajes : 0;
+    const marg = stPct(T.ganancia, T.vendido), pMarg = stPct(P.ganancia, P.vendido);
+    const ms = d.months, mx = stNice(Math.max(...ms.map(m => stN(m.vendido)), 0)), imax = ms.reduce((b, m, i) => stN(m.vendido) > stN(ms[b].vendido) ? i : b, 0);
+    const h = v => Math.max(0, stN(v)) / mx * 100;
+    const best = stN(ms[imax].vendido) > 0 ? ms[imax] : null;
+    const chart = `<div class="st-legend"><span><i style="background:var(--s1)"></i>Vendido</span><span><i style="background:var(--s2)"></i>Ganancia</span></div>
+      <div class="st-chart" id="stChart"><div class="st-yax" aria-hidden="true">${[1, .5, 0].map(k => `<span style="bottom:${k * 100}%">${stCompact(mx * k)}</span>`).join("")}</div>
+        <div class="st-plot">${[0, .5, 1].map(k => `<i class="gl" style="bottom:${k * 100}%"></i>`).join("")}
+          <div class="st-cols">${ms.map((m, i) => `<button type="button" class="st-col" data-i="${i}" aria-label="${esc(cap1(MESES[i]))}: vendido ${esc(stUsd(m.vendido))}, ganancia ${esc(stUsd(m.ganancia))}, ${m.viajes} viaje${m.viajes === 1 ? "" : "s"}">
+            <span class="st-b a" style="height:${h(m.vendido)}%"></span><span class="st-b b" style="height:${h(m.ganancia)}%"></span>${best && i === imax ? `<em class="st-lbl" style="bottom:${h(m.vendido)}%">${stCompact(m.vendido)}</em>` : ""}</button>`).join("")}</div></div>
+        <div class="st-tip" id="stTip" hidden></div></div>
+      <div class="st-xax" aria-hidden="true">${ms.map((m, i) => `<span class="${y === cur && i + 1 === mNow ? "now" : ""}">${MESES[i].slice(0, 3)}</span>`).join("")}</div>`;
+    const table = `<div class="st-twrap"><table class="st-t"><thead><tr><th>Mes</th><th>Viajes</th><th>Vendido</th><th>Ganancia</th><th class="hm">Margen</th></tr></thead><tbody>
+      ${ms.map((m, i) => `<tr><td>${esc(cap1(MESES[i]))}</td><td>${m.viajes}</td><td>${stUsd(m.vendido)}</td><td>${stUsd(m.ganancia)}</td><td class="hm">${m.vendido ? stPct(m.ganancia, m.vendido) + "%" : "—"}</td></tr>`).join("")}
+      <tr class="tot"><td>Total ${y}</td><td>${T.viajes}</td><td>${stUsd(T.vendido)}</td><td>${stUsd(T.ganancia)}</td><td class="hm">${T.vendido ? marg + "%" : "—"}</td></tr></tbody></table></div>`;
+    const empty = !T.viajes;
+    return `<div class="st-kpis">${stKpi("Vendido", stUsd(T.vendido), stDelta(T.vendido, P.vendido, P.vendido, false, sp))}${stKpi("Ganancia", stUsd(T.ganancia), stDelta(T.ganancia, P.ganancia, P.vendido, false, sp))}
+        ${stKpi("Ticket promedio", stUsd(ticket), stDelta(ticket, pTicket, P.viajes, false, sp), `${T.viajes} viaje${T.viajes === 1 ? "" : "s"}`)}${stKpi("Margen", T.vendido ? marg + "%" : "—", stDelta(marg, pMarg, P.vendido, true, sp))}</div>${stSameNote(sp, P.vendido)}
+      ${T.no_cost ? `<div class="lg-alert warn">${T.no_cost} servicio${T.no_cost > 1 ? "s" : ""} sin costo cargado: la ganancia puede estar sobrestimada.</div>` : ""}
+      ${stCard("Vendido y ganancia por mes", "US$ · " + (d.basis === "viaje" ? "por fecha del viaje" : "por fecha de venta"),
+        (empty ? `<div class="st-empty">Todavía no hay viajes vendidos en ${y}.</div>` : chart + (S.table ? table : "")) +
+        `<div class="st-foot">${empty ? "" : `<button class="linkbtn" id="stTable">${S.table ? "Ocultar la tabla" : "Ver como tabla"}</button>`}<span>${d.basis === "viaje" ? "Cada viaje cuenta en el mes en que llega el pasajero." : "Cada viaje cuenta en el mes en que se cerró su itinerario."}</span></div>`)}
+      ${best ? stInsight(`<b>${esc(cap1(MESES[imax]))}</b> fue el mejor mes de ${y}: ${stUsd(best.vendido)} vendidos en ${best.viajes} viaje${best.viajes === 1 ? "" : "s"}, con ${stUsd(best.ganancia)} de ganancia.`) : ""}
+      <p class="st-note">Ganancia de los viajes: lo vendido menos lo que se paga a proveedores y choferes y los gastos cargados a cada viaje. No descuenta gastos generales ni la logística sin viaje asignado (eso está en Finanzas).</p>`;
+  }
+  function stWireChart() {
+    const ch = $("#stChart"); if (!ch) return;
+    const tip = $("#stTip"), ms = state.stats.d.months;
+    const show = b => {
+      const i = +b.dataset.i, m = ms[i]; $$(".st-col", ch).forEach(x => x.classList.toggle("on", x === b));
+      tip.innerHTML = `<b>${esc(cap1(MESES[i]))} ${state.stats.d.year}</b><div><span><i style="background:var(--s1)"></i>Vendido</span><span>${esc(stUsd(m.vendido))}</span></div>
+        <div><span><i style="background:var(--s2)"></i>Ganancia</span><span>${esc(stUsd(m.ganancia))}</span></div><div><span>Margen</span><span>${m.vendido ? stPct(m.ganancia, m.vendido) + "%" : "—"}</span></div><div><span>Viajes</span><span>${m.viajes}</span></div>`;
+      tip.hidden = false;
+      // al costado del mes (a la derecha, o a la izquierda si no entra), sin tapar sus barras
+      const cr = ch.getBoundingClientRect(), br = b.getBoundingClientRect(), w = tip.offsetWidth;
+      let x = br.right - cr.left + 6; if (x + w > cr.width) x = br.left - cr.left - w - 6; if (x < 0) x = Math.max(0, (cr.width - w) / 2);
+      tip.style.left = x + "px";
+    };
+    const hide = () => { tip.hidden = true; $$(".st-col", ch).forEach(x => x.classList.remove("on")); };
+    $$(".st-col", ch).forEach(b => {
+      b.addEventListener("pointerenter", () => show(b)); b.addEventListener("focus", () => show(b));
+      b.addEventListener("click", () => show(b)); b.addEventListener("blur", hide);
+    });
+    ch.addEventListener("pointerleave", hide);
+  }
+
+  /* ---------- Comercial ---------- */
+  function stComHTML(d) {
+    const sp = d.leads_same_period, L = d.leads, PL = d.prev_leads, rate = stPct(L.cerradas, L.total), pRate = stPct(PL.cerradas, PL.total), nc = L.no_cerradas;
+    const sellers = (d.sellers || []).map(s => ({ name: s.id ? userName(s.id) : "Sin vendedor", ...s }));
+    const fun = stBars([
+      { name: "Consultas", sub: "todas las que entraron", v: L.total },
+      { name: "Atendidas", sub: stPct(L.atendidas, L.total) + "% · salieron de Ingreso", v: L.atendidas },
+      { name: "Cerradas", sub: rate + "% de las consultas", v: L.cerradas }], { empty: "Todavía no entraron consultas." });
+    const reasons = stBars((d.reasons || []).map(r => ({ name: r.reason, sub: stPct(r.n, nc) + "% de las no cerradas", v: r.n })), { empty: `Ninguna consulta de ${d.year} quedó como no cerrada.` });
+    const top = (d.reasons || [])[0];
+    const tbl = sellers.length ? `<div class="st-twrap"><table class="st-t"><thead><tr><th>Vendedor</th><th>Consultas</th><th>Cerradas</th><th>Vendido</th></tr></thead><tbody>
+      ${sellers.map(s => `<tr><td>${esc(s.name)}</td><td>${s.consultas}</td><td>${s.cerradas}<small>${s.consultas ? stPct(s.cerradas, s.consultas) + "% de cierre" : ""}</small></td><td>${stUsd(s.vendido)}</td></tr>`).join("")}</tbody></table></div>` : `<div class="st-empty">Sin datos en este período.</div>`;
+    return `<div class="st-kpis">${stKpi("Consultas", stInt(L.total), stDelta(L.total, PL.total, PL.total, false, sp))}${stKpi("Cerradas", stInt(L.cerradas), stDelta(L.cerradas, PL.cerradas, PL.total, false, sp))}
+        ${stKpi("Tasa de cierre", L.total ? rate + "%" : "—", stDelta(rate, pRate, PL.total, true, sp))}${stKpi("En curso", stInt(L.abiertas), "", "todavía sin resultado")}</div>${stSameNote(sp, PL.total)}
+      <div class="st-grid">${stCard("Embudo", d.year, fun)}${stCard("Por qué no se cerraron", nc ? nc + " consulta" + (nc === 1 ? "" : "s") : "", reasons + (top && nc >= 5 ? stInsight(`<b>${esc(top.reason)}</b> explica el ${stPct(top.n, nc)}% de las consultas que no se cerraron.`) : ""))}</div>
+      ${stCard("Por vendedor", "", tbl + `<p class="st-note">Consultas por vendedor asignado en el Acta. “Vendido” suma los viajes del año de sus clientes.</p>`)}
+      <p class="st-note">Las consultas se cuentan por la fecha en que se cargaron en el Acta de clientes.</p>`;
+  }
+
+  /* ---------- Origen ---------- */
+  function stOriHTML(d) {
+    const src = d.sources || [], tot = src.reduce((s, x) => s + x.n, 0);
+    const bySrc = stBars(src.map(s => ({ name: s.source || "Sin dato", sub: `cierra ${stPct(s.cerradas, s.n)}% · ${s.cerradas} cerrada${s.cerradas === 1 ? "" : "s"}`, v: s.n })), { empty: "Todavía no entraron consultas." });
+    const big = src.filter(s => s.source && s.n >= Math.max(5, tot * 0.1));
+    const best = big.slice().sort((a, b) => stPct(b.cerradas, b.n) - stPct(a.cerradas, a.n) || b.n - a.n)[0], most = src.find(s => s.source);
+    const ins = best && most && big.length > 1 ? (best === most ? `<b>${esc(best.source)}</b> es el medio que más consultas trae y el que mejor cierra (${stPct(best.cerradas, best.n)}%).`
+      : `<b>${esc(best.source)}</b> trae menos consultas que ${esc(most.source)}, pero cierra el ${stPct(best.cerradas, best.n)}% (contra ${stPct(most.cerradas, most.n)}%): es el medio que más rinde.`) : "";
+    const cs = (d.countries || []).slice(), top = cs.slice(0, 6), rest = cs.slice(6);
+    if (rest.length) top.push({ country: "__otros", n: rest.reduce((s, x) => s + x.n, 0), vendido: rest.reduce((s, x) => s + stN(x.vendido), 0), count: rest.length });
+    const byCtry = stBars(top.filter(x => x.n || stN(x.vendido)).map(x => ({ name: x.country === "__otros" ? `Otros (${x.count} países)` : x.country ? countryName(x.country) : "Sin dato", sub: "vendido " + stUsd(x.vendido), v: x.n })), { empty: "Todavía no entraron consultas." });
+    const noSrc = src.find(s => !s.source);
+    return `<div class="st-grid">${stCard("Por medio", "consultas", bySrc + stInsight(ins) + (noSrc ? `<p class="st-note">${noSrc.n} consulta${noSrc.n === 1 ? "" : "s"} sin el medio cargado en el Acta.</p>` : ""))}
+        ${stCard("Por país", "consultas", byCtry)}</div>
+      <p class="st-note">Consultas de ${d.year} por la fecha en que se cargaron en el Acta. “Cierra” es el porcentaje de esas consultas que terminaron en venta.</p>`;
+  }
+
+  /* ---------- Servicios ---------- */
+  function stSvcHTML(d) {
+    const sv = d.services || [], pv = d.providers || [];
+    const kind = s => s.kind === "transfer" ? "traslado" : "paseo";
+    const most = stBars(sv.slice(0, 8).map(s => ({ name: s.name, sub: `${kind(s)} · ${stInt(s.pax)} pasajero${stN(s.pax) === 1 ? "" : "s"}`, v: s.n })), { empty: `Todavía no hay servicios vendidos en ${d.year}.` });
+    const rich = sv.slice().sort((a, b) => stN(b.ganancia) - stN(a.ganancia)).slice(0, 8);
+    const tbl = stBars(rich.filter(x => stN(x.ganancia) > 0).map(x => ({ name: x.name, sub: `${kind(x)} · vendido ${stUsd(x.vendido)} · margen ${stPct(x.ganancia, x.vendido)}%${x.no_cost ? " · sin costo cargado" : ""}`, v: x.ganancia, label: stInt(x.ganancia) })), { empty: "Sin datos en este período." });
+    const prov = stBars(pv.slice(0, 8).map(p => ({ name: p.name, sub: `${p.reservas} reserva${p.reservas === 1 ? "" : "s"}`, v: p.comprado, label: stInt(p.comprado) })), { empty: "Sin compras a proveedores en este período." });
+    return `<div class="st-grid">${stCard("Más vendidos", "veces vendido", most)}${stCard("Proveedores", "US$ comprados", prov)}</div>
+      ${stCard("Lo que más deja", "US$ de ganancia", tbl + `<p class="st-note">Ganancia: precio de venta menos lo que se le paga al proveedor y al chofer.</p>`)}
+      <p class="st-note">Servicios de los viajes de ${d.year} (${d.basis === "viaje" ? "por fecha del viaje" : "por fecha de venta"}). Los traslados que hace Jeito no tienen proveedor: su costo es el pago al chofer.</p>`;
+  }
+
+  function stExport() {
+    const d = state.stats.d, n = x => Math.round(stN(x)), L = d.leads;
+    const rows = [["Jeito Miami · Estadísticas " + d.year], ["Ventas contadas " + (d.basis === "viaje" ? "por fecha del viaje" : "por fecha de venta")], [],
+      ["VENTAS POR MES"], ["Mes", "Viajes", "Vendido US$", "Ganancia US$"]]
+      .concat(d.months.map((m, i) => [cap1(MESES[i]), m.viajes, n(m.vendido), n(m.ganancia)]))
+      .concat([["Total", d.totals.viajes, n(d.totals.vendido), n(d.totals.ganancia)], [],
+        ["COMERCIAL"], ["Consultas", L.total], ["Atendidas", L.atendidas], ["Cerradas", L.cerradas], ["No cerradas", L.no_cerradas], ["En curso", L.abiertas], [],
+        ["Motivo de no cierre", "Consultas"]]).concat((d.reasons || []).map(r => [r.reason, r.n]))
+      .concat([[], ["Vendedor", "Consultas", "Cerradas", "Vendido US$"]]).concat((d.sellers || []).map(s => [s.id ? userName(s.id) : "Sin vendedor", s.consultas, s.cerradas, n(s.vendido)]))
+      .concat([[], ["ORIGEN"], ["Medio", "Consultas", "Cerradas"]]).concat((d.sources || []).map(s => [s.source || "Sin dato", s.n, s.cerradas]))
+      .concat([[], ["País", "Consultas", "Vendido US$"]]).concat((d.countries || []).map(c => [c.country ? countryName(c.country) : "Sin dato", c.n, n(c.vendido)]))
+      .concat([[], ["SERVICIOS"], ["Servicio", "Tipo", "Veces", "Pasajeros", "Vendido US$", "Ganancia US$"]]).concat((d.services || []).map(s => [s.name, s.kind === "transfer" ? "traslado" : "paseo", s.n, s.pax, n(s.vendido), n(s.ganancia)]))
+      .concat([[], ["Proveedor", "Reservas", "Comprado US$"]]).concat((d.providers || []).map(p => [p.name, p.reservas, n(p.comprado)]));
+    const csv = "﻿" + rows.map(r => r.map(x => `"${String(x == null ? "" : x).replace(/"/g, '""')}"`).join(";")).join("\r\n");
+    const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
+    a.download = "estadisticas-" + d.year + ".csv"; a.click();
+  }
+
+  /* ==========================================================================
      6b. ADMINISTRACIÓN
      ========================================================================== */
   const PERMS = [
     ["Acta de clientes", "y", "y", "y", "r"], ["Itinerarios", "y", "y", "y", "r"], ["Banco de reservas", "y", "y", "y", "r"],
     ["Proveedores y servicios", "y", "n", "y", "r"], ["Logística", "y", "n", "y", "r"], ["Choferes y flota", "y", "n", "y", "r"],
-    ["Finanzas (cobros, pagos, reparto)", "y", "n", "n", "r"], ["Estadísticas", "y", "r", "n", "n"], ["Administración", "y", "n", "n", "n"]
+    ["Finanzas (cobros, pagos, reparto)", "y", "n", "n", "r"], ["Estadísticas", "y", "n", "n", "n"], ["Administración", "y", "n", "n", "n"]
   ];
   async function renderAdmin() {
     if (!can("admin")) { $("#content").innerHTML = `<div class="placeholder"><b>Solo dirección</b></div>`; return; }
