@@ -17,7 +17,7 @@
   /* ==========================================================================
      1. CONSTANTES Y ESTADO
      ========================================================================== */
-  const APP_VERSION = "1.7.0";
+  const APP_VERSION = "1.9.0";
 
   // Seguridad de la sesión
   const PASSWORD_MIN = 8;                       // largo mínimo de contraseña
@@ -44,6 +44,8 @@
     verCostos:       ["direccion", "operaciones", "operador_financiero"],
     verLogistica:    ["direccion", "operaciones", "operador_financiero"],
     editarLogistica: ["direccion", "operaciones"],
+    verFinanzas:     ["direccion", "operador_financiero"],
+    editarFinanzas:  ["direccion"],
     admin:           ["direccion"]
   };
 
@@ -87,6 +89,7 @@
     prov: { tab: "prov", edit: null, dirty: false, q: "", month: currentPeriod(), showOff: false },
     logi: { tab: "board", range: "hoy", day: null, month: null, jobs: [], expenses: [], expFilter: "", acctDriver: "" },
     fleet: null,         // choferes y vehículos
+    fin: { month: null, tab: "res", S: null, moves: [], q: "", cobF: "due", movG: "", movAcc: "", movAll: "", open: null },
     driver: null,        // si quien entró es un chofer: {home, tab, day}
     itin: { clientId: null, baseId: null, versions: [], work: null, recover: null, dirty: false, token: null, list: null, filters: { q: "", status: "" }, catCache: {}, trfCache: {} },
     modal: null,
@@ -405,13 +408,12 @@
     { id: "chof", label: "Choferes y flota", icon: "M12 4a4 4 0 1 0 0 8a4 4 0 0 0 0-8z M4 20c0-4 4-6 8-6s8 2 8 6", need: "verLogistica" },
     { id: "prov", label: "Proveedores", icon: "M4 4h16v16H4z M4 9h16M9 9v11", need: "verProveedores" },
     { group: "Dinero" },
-    { id: "cobr", label: "Cobranzas", icon: "M3 6h18v12H3z M12 9a3 3 0 1 0 0 6a3 3 0 0 0 0-6z", soon: "etapa 5" },
-    { id: "fin", label: "Financiero", icon: "M4 19V5M4 19h16M8 15l4-5 3 3 5-7", soon: "etapa 6" },
+    { id: "fin", label: "Finanzas", icon: "M3 6h18v12H3z M12 9a3 3 0 1 0 0 6a3 3 0 0 0 0-6z", need: "verFinanzas" },
     { id: "stats", label: "Estadísticas", icon: "M5 20V10M12 20V4M19 20v-7", soon: "etapa 9" },
     { group: "Sistema" },
     { id: "admin", label: "Administración", icon: "M12 9a3 3 0 1 0 0 6a3 3 0 0 0 0-6z M12 2v3M12 19v3M2 12h3M19 12h3", need: "admin" }
   ];
-  const TITLES = { acta: "Acta de clientes", itin: "Itinerarios", prov: "Proveedores y servicios", logi: "Logística", chof: "Choferes y flota", admin: "Administración", perfil: "Mi usuario" };
+  const TITLES = { acta: "Acta de clientes", itin: "Itinerarios", prov: "Proveedores y servicios", logi: "Logística", chof: "Choferes y flota", fin: "Finanzas", admin: "Administración", perfil: "Mi usuario" };
 
   function shellHTML() {
     const nav = NAV.map(n => {
@@ -419,7 +421,7 @@
       const icon = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="17" height="17"><path d="${n.icon}"/></svg>`;
       if (n.soon) return `<a class="soon">${icon}${n.label}<span class="tag">${n.soon}</span></a>`;
       if (n.need && !can(n.need)) return "";
-      return `<a data-view="${n.id}" class="${state.view === n.id ? "on" : ""}">${icon}${n.label}</a>`;
+      return `<a data-view="${n.id}" class="${state.view === n.id ? "on" : ""}">${icon}${n.label}${n.id === "fin" && state.finPending ? `<span class="dot" title="Hay un cierre esperando tu aprobación"></span>` : ""}</a>`;
     }).join("");
     return `<div class="shell">
       <aside class="side">
@@ -467,6 +469,7 @@
     if (state.view === "itin") return renderItin();
     if (state.view === "logi") return renderLogi();
     if (state.view === "chof") return renderFleet();
+    if (state.view === "fin") return renderFin();
     if (state.view === "perfil") return renderPerfil();
     c.innerHTML = `<div class="placeholder"><b>En construcción</b></div>`;
   }
@@ -2399,7 +2402,7 @@
       <div class="card"><h3 class="t">Gastos que pagó él (${paid.length})</h3><div class="tablewrap"><table class="lg-t"><thead><tr><th>Fecha</th><th>Qué</th><th>Cómo</th><th class="r">Monto</th></tr></thead>
         <tbody>${paid.map(x => `<tr><td>${esc(fmtDate(x.day))}</td><td>${esc(EXP_CAT[x.category] || x.category)}</td><td>${esc(x.method)}</td><td class="r">${money(x.amount)}</td></tr>`).join("") || `<tr><td colspan="4" class="empty">Ninguno en este mes.</td></tr>`}</tbody></table></div></div></div>
       <div class="card lg-total"><div><small>Servicios</small><b>${money(tJobs)}</b></div><i>+</i><div><small>Gastos que pagó él</small><b>${money(tExp)}</b></div><i>=</i><div><small>Total de ${esc(periodLabel(ym))}</small><b class="big">${money(tJobs + tExp)}</b></div>
-        <span class="grow"></span><span class="sub">Él ve exactamente esta cuenta en su celular. El registro de cuándo y cómo se le pagó se suma en la etapa de Financiero.</span></div>`;
+        <span class="grow"></span><span class="sub">Él ve exactamente esta cuenta en su celular. Los pagos que se le hicieron se anotan en Finanzas → Pagos.</span></div>`;
     wireLogiTabs();
     $("#acDrv").addEventListener("change", e => { L.acctDriver = e.target.value; renderAccounts(); });
     $("#acMonth").addEventListener("change", e => { if (e.target.value) { L.month = e.target.value; renderAccounts(); } });
@@ -2641,12 +2644,753 @@
   }
 
   /* ==========================================================================
+     6a7. FINANZAS (1.8): cobros, pagos, cuentas y reparto entre los socios
+     La cuenta la hace la base (fin_state): acá solo se muestra y se anotan
+     movimientos. Nada de plata se borra: se anula con el motivo.
+     ========================================================================== */
+  const FIN_KIND = { cobro: "Cobro", devolucion: "Devolución a cliente", pago_proveedor: "Pago a proveedor", pago_chofer: "Pago a chofer", gasto_general: "Gasto general", retiro: "Retiro", aporte: "Aporte", ajuste: "Saldo inicial / ajuste", pase: "Transferencia entre cuentas" };
+  const FIN_CUR = { USD: "US$", BRL: "R$", USDT: "USDT", ARS: "$" };
+  const FIN_CUR_NAME = { USD: "dólares", BRL: "reales", USDT: "USDT", ARS: "pesos argentinos" };
+  const FIN_CATS = ["Publicidad", "Sistema y dominio", "Contador e impuestos", "Comisiones bancarias", "Sueldos y honorarios", "Otros"];
+  const FIN_GROUPS = { cob: ["cobro", "devolucion"], pag: ["pago_proveedor", "pago_chofer"], gas: ["gasto_general"], soc: ["retiro", "aporte"], pas: ["pase", "ajuste"] };
+  const FIN_ICONS = { gasto: "M6 3h12v18l-3-2-3 2-3-2-3 2z M9 8h6M9 12h6", traslado: "M3 13l2-5h14l2 5v5H3z M7 18v2M17 18v2M3 13h18", servicio: "M4 7h16v4a2 2 0 0 0 0 4v4H4v-4a2 2 0 0 0 0-4z" };
+  function fIcon(n) { return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="16" height="16" aria-hidden="true"><path d="${FIN_ICONS[n] || FIN_ICONS.gasto}"/></svg>`; }
+  // ventana propia para confirmar o pedir un texto (en lugar de las del navegador). Devuelve el texto, true o null.
+  function askModal(o) {
+    return new Promise(res => {
+      openModal(`<h3>${esc(o.title)}</h3>${o.html || (o.text ? `<p>${esc(o.text)}</p>` : "")}
+        <form id="askForm">${o.input ? `<div class="field"><label>${esc(o.input)}</label>${o.long ? `<textarea name="v" rows="3" maxlength="300" required></textarea>` : `<input name="v" maxlength="300" required value="${esc(o.value || "")}">`}</div>` : ""}
+        <div class="acts"><button type="button" class="btn" id="askNo">${esc(o.cancel || "Cancelar")}</button><button class="btn ${o.danger ? "danger-solid" : "primary"}" type="submit">${esc(o.ok || "Aceptar")}</button></div></form>`);
+      const f = $("#askForm"), done = v => { closeModal(); res(v); };
+      $("#askNo").addEventListener("click", () => done(null));
+      f.addEventListener("submit", e => { e.preventDefault(); if (!o.input) return done(true); const v = f.elements.v.value.trim(); if (!v) return toast("Completá el campo.", "bad"); done(v); });
+      setTimeout(() => { const x = f.elements.v || $("button[type=submit]", f); if (x) x.focus(); }, 30);
+    });
+  }
+  function nf(n) { const v = Number(n || 0); return v.toLocaleString("es-AR", { minimumFractionDigits: Math.abs(v - Math.round(v)) > 0.004 ? 2 : 0, maximumFractionDigits: 2 }); }
+  function r2(n) { return Math.round((Number(n) || 0) * 100) / 100; }
+  function fUsd(n) { const r = r2(n); return (r < 0 ? "− " : "") + "US$ " + nf(Math.abs(r)); }
+  function fCur(n, cur) { const r = r2(n), a = nf(Math.abs(r)); return (r < 0 ? "− " : "") + (cur === "USDT" ? a + " USDT" : (FIN_CUR[cur] || "") + " " + a); }
+  // "3.575" → 3575 · "3.575,50" → 3575.5 · "5,5" y "5.5" → 5.5
+  function numMoney(v) {
+    let s = String(v == null ? "" : v).trim().replace(/\s/g, ""); if (s === "") return null;
+    if (s.includes(",")) s = s.replace(/\./g, "").replace(",", "."); else if (/^\d{1,3}(\.\d{3})+$/.test(s)) s = s.replace(/\./g, "");
+    const n = Number(s); return Number.isFinite(n) ? n : NaN;
+  }
+  function dShort(ymd) { if (!ymd) return "—"; const p = String(ymd).slice(0, 10).split("-"); return (+p[2]) + " " + MESES[+p[1] - 1].slice(0, 3); }
+  function shiftMonth(ym, d) { const [y, m] = ym.split("-").map(Number), t = new Date(y, m - 1 + d, 1); return t.getFullYear() + "-" + pad(t.getMonth() + 1); }
+  function finAcc(id) { return (state.fin.S.accounts || []).find(a => a.id === id); }
+  function finClientName(id) { const cl = clientById(id); if (cl) return fullName(cl); const t = (state.fin.S.trips || []).find(x => x.client_id === String(id)); return t ? t.name : "Cliente"; }
+  function finClientNum(id) { const cl = clientById(id); if (cl) return cl.number; const t = (state.fin.S.trips || []).find(x => x.client_id === String(id)); return t ? t.number : ""; }
+
+  Object.assign(db, {
+    async finMoves() {
+      const { data, error } = await state.supabase.from("fin_moves").select("*").order("seq", { ascending: false }).limit(3000);
+      if (error) throw error;
+      return data || [];
+    },
+    async finUpload(blob) {
+      const path = "fin/" + Date.now() + "-" + Math.random().toString(36).slice(2, 10) + ".jpg";
+      const up = await state.supabase.storage.from("finanzas").upload(path, blob, { contentType: "image/jpeg", upsert: false });
+      if (up.error) throw new Error("No se pudo subir el comprobante: " + (up.error.message || ""));
+      return path;
+    },
+    async finPhotoUrl(path) {
+      const { data, error } = await state.supabase.storage.from("finanzas").createSignedUrl(path, 300);
+      if (error) throw error;
+      return data.signedUrl;
+    }
+  });
+
+  // todo lo que se deriva de la cuenta de la base (saldos en dólares, a quién corresponde, lo pendiente)
+  function finD() {
+    const S = state.fin.S, T = S.totals, num = x => Number(x) || 0;
+    const rate = c => c === "USD" ? 1 : (num((S.rates || {})[c]) > 0 ? num(S.rates[c]) : (c === "USDT" ? 1 : null));
+    const acc = (S.accounts || []).map(a => { const r = rate(a.currency); return Object.assign({}, a, { balance: num(a.balance), rate: r, usd: r ? num(a.balance) / r : null }); });
+    const cash = acc.reduce((s, a) => s + (a.usd || 0), 0);
+    const partners = [0, 1].map(k => ({ k: k + 1, name: String((S.partners || [])[k] || "Socio " + (k + 1)), pct: num((S.split || [])[k]), entitled: num(T.entitled[k]), withdrawn: num(T.withdrawn[k]), balance: num(T.entitled[k]) - num(T.withdrawn[k]) }));
+    const fx = r2(cash - num(T.book));
+    const company = { pct: 100 - partners[0].pct - partners[1].pct, inn: num(T.company_in), gastos: num(T.gastos), ajustes: num(T.ajustes), fx, balance: num(T.company_in) - num(T.gastos) + num(T.ajustes) + fx };
+    const trips = (S.trips || []).map(t => Object.assign({}, t, { vendido: t.vendido == null ? null : num(t.vendido), cobrado: num(t.cobrado), costo: num(t.c_prov) + num(t.c_drv) + num(t.c_exp), falta: t.vendido == null ? 0 : r2(num(t.vendido) - num(t.cobrado)) }));
+    const due = trips.filter(t => t.falta > 0.005);
+    const items = (S.items || []).map(i => Object.assign({}, i, { cost: i.cost == null ? null : num(i.cost), cost_cat: i.cost_cat == null ? null : num(i.cost_cat), paid: num(i.paid), left: i.cost == null ? 0 : r2(num(i.cost) - num(i.paid)) }));
+    const provs = (S.providers || []).map(p => Object.assign({}, p, { falta: r2(num(p.owed) - num(p.paid)), credit: r2(num(p.paid) - num(p.alloc)) }));
+    const drvs = (S.drivers || []).map(d => Object.assign({}, d, { falta: r2(num(d.owed) - num(d.paid)) }));
+    const pos = l => l.reduce((s, x) => s + Math.max(0, x.falta), 0);
+    const seen = S.seen_at ? Date.parse(S.seen_at) : null;
+    const news = seen == null ? [] : (state.fin.moves || []).filter(m => (m.created_by !== S.me && Date.parse(m.created_at) > seen) || (m.voided && m.voided_by !== S.me && Date.parse(m.voided_at) > seen));
+    return { S, T, rate, acc, cash, partners, company, trips, due, dueTotal: pos(due), items, provs, drvs, provDue: pos(provs), drvDue: pos(drvs), news,
+      approvers: state.users.filter(u => u.role === "direccion" && u.active),
+      noRate: acc.filter(a => a.usd == null && a.balance !== 0), advances: num(T.advances), reserved: num(T.reserved), dueRep: num(T.due_rep) };
+  }
+  function finApproverNames(except) { return state.users.filter(u => u.role === "direccion" && u.active && u.id !== except).map(u => u.display_name).join(" o "); }
+  // puntito en el menú cuando hay un cierre esperando MI aprobación
+  function finSetPending(v) {
+    state.finPending = !!v; const a = $("#nav a[data-view=fin]"); if (!a) return;
+    const d = a.querySelector(".dot");
+    if (v && !d) a.insertAdjacentHTML("beforeend", `<span class="dot" title="Hay un cierre esperando tu aprobación"></span>`);
+    if (!v && d) d.remove();
+  }
+
+  async function renderFin() {
+    const c = $("#content"), F = state.fin;
+    if (!can("verFinanzas")) { c.innerHTML = `<div class="placeholder"><b>Sin acceso</b></div>`; return; }
+    if (!F.month) F.month = miamiToday().slice(0, 7);
+    if (!F.S) c.innerHTML = `<div class="empty">Cargando finanzas…</div>`;
+    try {
+      const [S, mv] = await Promise.all([db.rpcRead("fin_state", { p_month: F.month + "-01" }), db.finMoves(),
+        state.fleet ? null : db.loadFleet().catch(() => { }), state.cat ? null : db.loadCatalog().catch(() => { })]);
+      if (!S || !S.totals) throw new Error("La base no devolvió la cuenta.");
+      F.S = S; F.moves = mv;
+      if (S.seen_at == null) state.supabase.rpc("fin_mark_seen").then(() => { }, () => { });   // primera visita: de acá en más se avisa lo nuevo
+      finSetPending(S.request && !S.request.mine && S.can_edit);
+    } catch (err) {
+      F.S = null;
+      c.innerHTML = `<div class="placeholder"><b>No se pudo cargar Finanzas</b>${esc(explainError(err))}<br><br>¿Ya se corrió el SQL de la entrega 1.9 en Supabase?</div>`; return;
+    }
+    if (state.view !== "fin") return;
+    drawFin();
+  }
+
+  function drawFin() {
+    const c = $("#content"), F = state.fin, D = finD(); F.D = D;
+    const t = (k, l, n) => `<button data-act="tab" data-t="${k}" class="${F.tab === k ? "on" : ""}">${l}${n ? `<span>${n}</span>` : ""}</button>`;
+    const body = F.tab === "cob" ? finCobrosHTML(D) : F.tab === "pag" ? finPagosHTML(D) : F.tab === "rep" ? finRepartoHTML(D) : F.tab === "mov" ? finMovsHTML(D) : finResumenHTML(D);
+    const rq = D.S.request, rqm = rq ? rq.month.slice(0, 7) : "", here = rq && F.tab === "rep" && F.month === rqm;
+    const banner = !rq || here ? "" : rq.mine
+      ? `<div class="lg-alert warn">Preparaste el cierre de ${esc(periodLabel(rqm))}. Falta la aprobación de ${esc(finApproverNames(rq.requested_by) || "otro usuario de Dirección")}. <button class="btn sm" data-act="gomonth" data-t="rep" data-m="${esc(rqm)}">Ver</button></div>`
+      : `<div class="lg-alert warn"><b>${esc(userName(rq.requested_by))} preparó el cierre de ${esc(periodLabel(rqm))}</b> (ganancia ${fUsd(rq.ganancia)}). ${D.S.can_edit ? "Falta tu aprobación." : ""} <button class="btn sm primary" data-act="gomonth" data-t="rep" data-m="${esc(rqm)}">Revisar</button></div>`;
+    c.innerHTML = `<div id="fnRoot"><div class="fn-top">
+        <div class="fn-month"><button class="btn sm" data-act="month" data-d="-1" aria-label="Mes anterior">‹</button><input type="month" id="fnMonth" value="${esc(F.month)}" aria-label="Mes"><button class="btn sm" data-act="month" data-d="1" aria-label="Mes siguiente">›</button></div>
+        <div class="subtabs fn-tabs">${t("res", "Resumen")}${t("cob", "Cobros", D.due.length)}${t("pag", "Pagos", D.S.unassigned.length)}${t("rep", "Reparto", rq ? 1 : 0)}${t("mov", "Movimientos")}</div></div>
+      ${D.S.can_edit ? "" : `<div class="lg-alert warn">Tu usuario consulta Finanzas pero no registra movimientos: eso lo hace Dirección.</div>`}${banner}${body}</div>`;
+    const root = $("#fnRoot");
+    root.addEventListener("click", finClick);
+    $("#fnMonth").addEventListener("change", e => { if (e.target.value) { F.month = e.target.value; renderFin(); } });
+    const q = $("#fnQ"); if (q) q.addEventListener("input", () => { F.q = q.value; const l = $("#fnCobList"); if (l) l.innerHTML = finCobListHTML(F.D); });
+    const ma = $("#fnMovAcc"); if (ma) ma.addEventListener("change", () => { F.movAcc = ma.value; drawFin(); });
+  }
+
+  async function finClick(e) {
+    const b = e.target.closest("[data-act]"); if (!b) return;
+    const F = state.fin, a = b.dataset.act, D = F.D;
+    if (a === "tab") { F.tab = b.dataset.t; return drawFin(); }
+    if (a === "month") { F.month = shiftMonth(F.month, +b.dataset.d); return renderFin(); }
+    if (a === "gomonth") { F.month = b.dataset.m; if (b.dataset.t) F.tab = b.dataset.t; return renderFin(); }
+    if (a === "filter") { F[b.dataset.k] = b.dataset.v; return drawFin(); }
+    if (a === "toggle") { F.open = F.open === b.dataset.id ? null : b.dataset.id; return drawFin(); }
+    if (a === "provtoggle") { F.openProv = F.openProv === b.dataset.id ? null : b.dataset.id; return drawFin(); }
+    if (a === "trip") return finTripModal(b.dataset.id);
+    if (a === "photo") { try { window.open(await db.finPhotoUrl(b.dataset.path), "_blank", "noopener"); } catch (err) { toast(explainError(err), "bad"); } return; }
+    if (a === "csv") return finExport();
+    if (a === "liq") return finLiquidacion();
+    if (a === "seen") { try { await state.supabase.rpc("fin_mark_seen"); } catch (err) { } return renderFin(); }
+    if (!D.S.can_edit) return;
+    if (a === "cobro") return finMoveModal("cobro", { client_id: b.dataset.id });
+    if (a === "devol") return finMoveModal("devolucion", { client_id: b.dataset.id });
+    if (a === "pagoProv") return finMoveModal("pago_proveedor", { provider_id: b.dataset.id });
+    if (a === "pagoDrv") return finMoveModal("pago_chofer", { driver_id: b.dataset.id });
+    if (a === "gasto") return finMoveModal("gasto_general", {});
+    if (a === "retiro") return finMoveModal("retiro", { partner: b.dataset.p });
+    if (a === "aporte") return finMoveModal("aporte", { partner: b.dataset.p });
+    if (a === "ajuste") return finMoveModal("ajuste", {});
+    if (a === "pase") return finPaseModal();
+    if (a === "cuentas") return finAccountsModal();
+    if (a === "rates") return finRatesModal();
+    if (a === "socios") return finPartnersModal();
+    if (a === "cost") return finCostModal(b.dataset.client, b.dataset.key);
+    if (a === "propose") return finPropose();
+    if (a === "approve" || a === "reject" || a === "cancelreq") return finDecide(a);
+    if (a === "assign") return finAssign(b.dataset.id ? [b.dataset.id] : D.S.unassigned.map(x => x.id));
+    if (a === "void") {
+      const m = F.moves.find(x => x.id === b.dataset.id); if (!m) return;
+      const r = await askModal({ title: "Anular movimiento", text: FIN_KIND[m.kind] + " de " + fCur(m.amount, (finAcc(m.account_id) || {}).currency) + " del " + dShort(m.day) + ". No se borra: queda a la vista, tachado, con el motivo y tu nombre.", input: "Motivo de la anulación", ok: "Anular movimiento", cancel: "Volver", danger: true });
+      if (!r) return;
+      try { await db.rpcOk("fin_void_move", { p_id: m.id, p_reason: r }); toast("Movimiento anulado.", "ok"); } catch (err) { toast(explainError(err), "bad"); }
+      return renderFin();
+    }
+  }
+
+  /* ---------- piezas ---------- */
+  function finMoveText(m) {
+    const S = state.fin.S;
+    if (m.kind === "cobro" || m.kind === "devolucion") return FIN_KIND[m.kind] + " · " + finClientName(m.client_id);
+    if (m.kind === "pago_proveedor") return "Pago a " + ((provById(m.provider_id) || {}).name || (S.providers.find(p => p.id === m.provider_id) || {}).name || "proveedor");
+    if (m.kind === "pago_chofer") return "Pago a " + ((driverById(m.driver_id) || {}).name || (S.drivers.find(d => d.id === m.driver_id) || {}).name || "chofer");
+    if (m.kind === "gasto_general") return m.category || "Gasto general";
+    if (m.kind === "retiro" || m.kind === "aporte") return FIN_KIND[m.kind] + " de " + (S.partners[m.partner - 1] || "socio");
+    if (m.kind === "pase") { const o = state.fin.moves.find(x => x.pair_id === m.pair_id && x.id !== m.id); return (m.dir < 0 ? "Transferencia a " : "Transferencia desde ") + ((finAcc(o && o.account_id) || {}).name || "otra cuenta"); }
+    return m.note || FIN_KIND[m.kind];
+  }
+
+  function finMoveHTML(m, opt) {
+    opt = opt || {};
+    const S = state.fin.S, ac = finAcc(m.account_id) || { name: "Cuenta", currency: "USD" }, sign = m.dir > 0 ? "+ " : "− ";
+    const native = ac.currency !== "USD" && m.kind !== "pase" ? `${fCur(m.amount, ac.currency)} a ${nf(m.fx)} · ` : "";
+    const main = m.kind === "pase" ? sign + fCur(m.amount, ac.currency) : sign + fUsd(m.usd).replace("− ", "");
+    return `<div class="fn-li ${m.voided ? "voided" : ""}"><div class="ic ${m.dir > 0 ? "in" : "out"}">${m.dir > 0 ? "＋" : "－"}</div>
+      <div class="tx"><b>${esc(dShort(m.day))} · ${esc(opt.short ? (FIN_KIND[m.kind] || "") : finMoveText(m))}</b>
+        <small>${esc(ac.name)} · ${esc(native)}registró ${esc(whoName(m.created_by))}${m.note && m.kind !== "ajuste" ? " · “" + esc(m.note) + "”" : ""}</small>
+        ${m.voided ? `<small class="bad">ANULADO por ${esc(whoName(m.voided_by))}: “${esc(m.void_reason || "")}”</small>` : ""}</div>
+      <div class="am ${m.voided ? "" : m.dir > 0 ? "ok" : ""}">${esc(main)}</div>
+      <div class="bt">${m.photo_path ? `<button class="btn sm" data-act="photo" data-path="${esc(m.photo_path)}">Comprobante</button>` : ""}${S.can_edit && !m.voided && !opt.noVoid ? `<button class="btn sm ghost danger" data-act="void" data-id="${m.id}">Anular</button>` : ""}</div></div>`;
+  }
+
+  function finLine(l, v, cls) { return `<div class="fn-tot ${cls || ""}"><span>${l}</span><b>${v}</b></div>`; }
+
+  /* ---------- Resumen ---------- */
+  function finHeroHTML(D) {
+    const S = D.S, mo = S.month, c = mo.calc, lab = periodLabel(state.fin.month), P = D.partners;
+    if (!c) return `<div class="fn-hero"><div class="lbl">${esc(cap1(lab))}</div><p style="margin:8px 0 0">Este mes quedó incluido en el cierre de ${esc(periodLabel(String(mo.covered_by || "").slice(0, 7)))}.</p></div>`;
+    const g = Number(c.ganancia), p1 = Number(c.p1), p2 = Number(c.p2), p3 = 100 - p1 - p2, n = c.trips.length;
+    const names = c.partners || S.partners;
+    return `<div class="fn-hero"><div class="lbl">Ganancia de ${esc(lab)} · 100% ${mo.closed ? `<span class="fn-pill g">✓ Repartida</span>` : `<span class="fn-pill y">Sin cerrar</span>`}</div>
+      <div class="big">${fUsd(g)}</div>
+      <p>${n} viaje${n === 1 ? "" : "s"} ${mo.closed || mo.can_close ? "terminado" + (n === 1 ? "" : "s") : "que termina" + (n === 1 ? "" : "n") + " en el mes"} · vendido ${fUsd(c.vendido)} − costos ${fUsd(Number(c.costos) + Number(c.loose_total))}${Number(c.g_adj) ? " · ajustes " + fUsd(c.g_adj) : ""}</p>
+      <div class="fn-bar"><i class="s1" style="width:${p1}%"></i><i class="s2" style="width:${p2}%"></i><i class="s3" style="width:${p3}%"></i></div>
+      <div class="fn-split"><div><small><i class="s1"></i>${esc(names[0])}</small><b>${fUsd(c.share1)}</b><em>${nf(p1)}%</em></div><div><small><i class="s2"></i>${esc(names[1])}</small><b>${fUsd(c.share2)}</b><em>${nf(p2)}%</em></div><div><small><i class="s3"></i>Empresa</small><b>${fUsd(c.company)}</b><em>${nf(p3)}%</em></div></div>
+      ${!mo.closed ? `<button class="btn gold" data-act="tab" data-t="rep" style="margin-top:12px;width:100%">${mo.can_close ? "Revisar y cerrar " + esc(lab) + " →" : "Ver el detalle del reparto →"}</button>` : ""}</div>`;
+  }
+  function finResumenHTML(D) {
+    const S = D.S, f = S.flow, lab = periodLabel(state.fin.month), c = S.month.calc, news = D.news;
+    const late = c && !S.month.closed ? c.trips.filter(t => t.late) : [];
+    const rates = ["BRL", "ARS", "USDT"].filter(k => D.acc.some(a => a.currency === k)).map(k => "1 US$ = " + (D.rate(k) ? fCur(D.rate(k), k) : "sin cotización"));
+    return `${late.length ? `<div class="lg-alert warn">Hay ${late.length} viaje${late.length > 1 ? "s" : ""} de meses anteriores sin repartir. Se suman a este cierre, o se puede cerrar primero ese mes. <button class="btn sm" data-act="gomonth" data-t="rep" data-m="${esc(late[0].end.slice(0, 7))}">Ir a ${esc(periodLabel(late[0].end.slice(0, 7)))}</button></div>` : ""}
+      ${S.unassigned.length && S.can_edit ? `<div class="lg-alert warn">${S.unassigned.length} gasto${S.unassigned.length > 1 ? "s" : ""} de logística pagado${S.unassigned.length > 1 ? "s" : ""} por Jeito todavía no indica${S.unassigned.length > 1 ? "n" : ""} de qué cuenta salió. <button class="btn sm" data-act="tab" data-t="pag">Asignar</button></div>` : ""}
+      ${D.noRate.length ? `<div class="lg-alert">Falta la cotización de ${esc(D.noRate.map(a => FIN_CUR_NAME[a.currency]).join(", "))}: sin eso no se puede convertir a dólares. ${S.can_edit ? `<button class="btn sm" data-act="rates">Cargarla</button>` : ""}</div>` : ""}
+      ${news.length ? `<div class="card fn-card amber" id="fnNews"><h3>Novedades desde tu última visita <span>${news.length}</span></h3>${news.slice(0, 8).map(m => finMoveHTML(m, { noVoid: true })).join("")}
+        ${news.length > 8 ? `<p class="fn-note">y ${news.length - 8} más: están todas en Movimientos.</p>` : ""}<div class="fn-acts"><button class="btn" data-act="seen">Marcar como visto</button></div></div>` : ""}
+      <div class="fn-grid"><div>
+        ${finHeroHTML(D)}
+        <div class="fn-g2"><div class="fn-mini"><span class="lbl">Cobrado</span><b class="ok">${fUsd(f.in)}</b><small>a clientes en ${esc(lab)}</small></div>
+          <div class="fn-mini"><span class="lbl">Pagado</span><b class="bad">${fUsd(f.out)}</b><small>a proveedores, choferes y gastos</small></div>
+          <div class="fn-mini link" data-act="tab" data-t="cob"><span class="lbl">Por cobrar</span><b class="${D.dueTotal ? "warnc" : ""}">${fUsd(D.dueTotal)}</b><small>${D.due.length ? D.due.length + " cliente" + (D.due.length > 1 ? "s" : "") + " con saldo" : "todo cobrado ✓"}</small></div>
+          <div class="fn-mini link" data-act="tab" data-t="pag"><span class="lbl">Por pagar</span><b class="${D.provDue + D.drvDue ? "warnc" : ""}">${fUsd(D.provDue + D.drvDue)}</b><small>proveedores ${nf(D.provDue)} · choferes ${nf(D.drvDue)}</small></div></div>
+      </div><div>
+        <div class="card fn-card"><h3>Saldos por cuenta <span>al día de hoy</span></h3>
+          ${D.acc.filter(a => a.active || a.balance).map(a => `<div class="fn-li"><div class="ic">${esc(FIN_CUR[a.currency] === "USDT" ? "₮" : FIN_CUR[a.currency])}</div><div class="tx"><b>${esc(a.name)}</b>${a.active ? "" : `<small>inactiva</small>`}</div>
+            <div class="am ${a.balance < -0.005 ? "bad" : ""}">${esc(fCur(a.balance, a.currency))}${a.currency !== "USD" ? `<small>${a.usd == null ? "sin cotización" : "≈ " + fUsd(a.usd)}</small>` : ""}</div></div>`).join("") || `<div class="empty">Todavía no hay cuentas.</div>`}
+          ${finLine("Total en dólares", "≈ " + fUsd(D.cash), "l")}
+          <p class="fn-note">${rates.length ? esc(rates.join(" · ")) + ". " : ""}${S.can_edit ? `<button class="linkbtn" data-act="rates">Cambiar cotizaciones</button> · <button class="linkbtn" data-act="cuentas">Cuentas</button> · <button class="linkbtn" data-act="pase">Transferencia entre cuentas</button>` : ""}</p></div>
+        <div class="card fn-card"><h3>A quién corresponde</h3>
+          ${finLine(`Socios <span class="muted">(saldo sin retirar)</span>`, fUsd(D.partners[0].balance + D.partners[1].balance))}
+          ${finLine(`Empresa <span class="muted">(cuenta común)</span>`, fUsd(D.company.balance))}
+          ${finLine(`Adelantos de clientes <span class="muted">(viajes sin repartir)</span>`, fUsd(D.advances))}
+          ${finLine(D.reserved >= 0 ? "Reservado para pagar costos" : `Costos pagados por adelantado`, fUsd(D.reserved))}
+          ${Math.abs(D.dueRep) > 0.005 ? finLine(`Por cobrar de viajes ya repartidos`, fUsd(-D.dueRep)) : ""}
+          ${finLine("Total", "≈ " + fUsd(D.cash), "l")}
+          <p class="fn-note">Los adelantos de clientes no se reparten hasta que el viaje se realiza, para garantizar el pago a los proveedores.</p></div>
+      </div></div>`;
+  }
+
+  /* ---------- Cobros ---------- */
+  function finCobListHTML(D) {
+    const F = state.fin, q = (F.q || "").trim().toLowerCase();
+    let list = D.trips.filter(t => F.cobF === "all" ? true : t.falta > 0.005 || t.vendido == null);
+    if (q) list = D.trips.filter(t => (t.name + " " + t.number).toLowerCase().includes(q));
+    list = list.slice().sort((a, b) => (b.falta > 0.005) - (a.falta > 0.005) || String(a.start || "9").localeCompare(String(b.start || "9")));
+    if (!list.length) return `<div class="placeholder"><b>${q ? "Nadie con ese nombre" : "No hay clientes con saldo pendiente"}</b>${q ? "Probá con el número de cliente." : "Los clientes aparecen acá cuando se cierra su itinerario o cuando se les anota una seña."}</div>`;
+    return list.map(t => {
+      const mv = F.moves.filter(m => (m.kind === "cobro" || m.kind === "devolucion") && m.client_id === t.client_id), open = F.open === t.client_id;
+      const pct = t.vendido ? Math.max(0, Math.min(100, t.cobrado / t.vendido * 100)) : 0;
+      const pill = t.vendido == null ? `<span class="fn-pill b">Seña ${nf(t.cobrado)}</span>` : t.falta > 0.005 ? `<span class="fn-pill y">Debe ${nf(t.falta)}</span>` : t.falta < -0.005 ? `<span class="fn-pill b">A favor ${nf(-t.falta)}</span>` : `<span class="fn-pill g">✓ Pagado</span>`;
+      return `<div class="card fn-card"><div class="fn-who"><div class="av">${esc(initials(t.name))}</div><div class="grow"><b>${esc(t.name)}</b><small>Nº ${esc(t.number)}${t.start ? " · viaja del " + esc(fmtDate(t.start)) + " al " + esc(fmtDate(t.end)) : " · todavía sin itinerario cerrado"}</small></div>${pill}</div>
+        ${t.vendido == null ? `<p class="fn-note" style="margin-top:0">Lo cobrado queda como seña hasta que se cierre su itinerario.</p>` : `${finLine("Total del viaje", fUsd(t.vendido))}<div class="fn-prog"><i style="width:${pct}%"></i></div>
+          <div class="fn-tot"><span class="ok">Cobrado ${fUsd(t.cobrado)}</span><b class="${t.falta > 0.005 ? "warnc" : "ok"}">${t.falta > 0.005 ? "Falta " + fUsd(t.falta) : t.falta < -0.005 ? "A favor " + fUsd(-t.falta) : "Saldado ✓"}</b></div>`}
+        ${open ? `<div class="fn-sub">${mv.map(m => finMoveHTML(m, { short: true })).join("") || `<div class="empty" style="padding:14px">Todavía no pagó nada.</div>`}</div>` : ""}
+        <div class="fn-acts">${D.S.can_edit ? `<button class="btn primary" data-act="cobro" data-id="${esc(t.client_id)}">Registrar cobro</button>` : ""}<button class="btn" data-act="toggle" data-id="${esc(t.client_id)}">${open ? "Ocultar pagos" : "Ver pagos (" + mv.filter(m => !m.voided).length + ")"}</button>${t.vendido != null ? `<button class="btn ghost" data-act="trip" data-id="${esc(t.client_id)}">Detalle</button>` : ""}${open && D.S.can_edit && t.cobrado > 0 ? `<button class="btn ghost danger" data-act="devol" data-id="${esc(t.client_id)}">Registrar devolución</button>` : ""}</div></div>`;
+    }).join("");
+  }
+  function finCobrosHTML(D) {
+    const F = state.fin, chip = (v, l) => `<span class="chip ${(F.cobF || "due") === v ? "on" : ""}" data-act="filter" data-k="cobF" data-v="${v}">${l}</span>`;
+    const tot = D.trips.filter(t => t.vendido != null);
+    return `<div class="pv-head lg-head"><div><h3>Cobros a clientes</h3><small>Cada pago se registra en su moneda, con la cotización del día, y el sistema lo convierte a dólares.</small></div>
+        <div class="lg-tools fn-tools"><div class="chips">${chip("due", "Con saldo")}${chip("all", "Todos")}</div><input id="fnQ" class="fn-q" placeholder="Buscar cliente o Nº…" value="${esc(F.q || "")}">${D.S.can_edit ? `<button class="btn gold" data-act="cobro">+ Registrar cobro</button>` : ""}</div></div>
+      <div class="kpis lg-kpis"><div class="kpi"><small>Vendido (viajes cerrados)</small><b>${fUsd(tot.reduce((s, t) => s + t.vendido, 0))}</b></div><div class="kpi"><small>Cobrado</small><b>${fUsd(D.trips.reduce((s, t) => s + t.cobrado, 0))}</b></div>
+        <div class="kpi ${D.dueTotal ? "bad" : ""}"><small>Por cobrar</small><b>${fUsd(D.dueTotal)}</b></div><div class="kpi"><small>Clientes con saldo</small><b>${D.due.length}</b></div></div>
+      <div class="fn-cols" id="fnCobList">${finCobListHTML(D)}</div>`;
+  }
+
+  /* ---------- Pagos ---------- */
+  function finPagosHTML(D) {
+    const S = D.S, F = state.fin, ed = S.can_edit, ym = F.month;
+    const st = x => `<div class="am ${x.falta > 0.005 ? "warnc" : "ok"}">${x.falta > 0.005 ? "Por pagar " + fUsd(x.falta) : x.falta < -0.005 ? "A favor " + fUsd(-x.falta) : "Al día ✓"}</div>`;
+    const itemRow = i => `<div class="fn-li"><div class="ic">${fIcon("servicio")}</div><div class="tx"><b>${esc(dShort(i.day))} · ${esc(i.name || "")}</b><small>Nº ${esc(i.number)} · ${esc(i.client || "")} · ${i.pax} pasajero${i.pax === 1 ? "" : "s"}</small>
+        <small>${i.cost == null ? `<span class="warnc">sin costo cargado</span>` : "costo " + fUsd(i.cost) + (i.note ? ` (catálogo ${i.cost_cat == null ? "sin cargar" : fUsd(i.cost_cat)} · “${esc(i.note)}”)` : "")}</small></div>
+      <div class="am">${i.cost == null ? "" : i.left <= 0.005 ? `<span class="fn-pill g">✓ Pagado</span>` : i.paid > 0.005 ? `<span class="fn-pill y">Falta ${nf(i.left)}</span>` : `<span class="fn-pill y">Pendiente</span>`}</div>
+      <div class="bt">${ed ? `<button class="btn sm" data-act="cost" data-client="${esc(i.client_id)}" data-key="${esc(i.key)}">Costo real</button>` : ""}</div></div>`;
+    const provRow = p => {
+      const its = D.items.filter(i => i.provider_id === p.id), open = F.openProv === p.id, pend = its.filter(i => i.left > 0.005).length;
+      return `<div class="fn-li"><div class="ic">${esc(initials(p.name))}</div><div class="tx"><b>${esc(p.name)}</b><small>confirmado ${fUsd(p.owed)} · pagado ${fUsd(p.paid)}${p.credit > 0.005 ? " · " + fUsd(p.credit) + " a cuenta, sin asignar a reservas" : ""}</small></div>${st(p)}
+        <div class="bt">${its.length ? `<button class="btn sm ghost" data-act="provtoggle" data-id="${p.id}">${open ? "Ocultar reservas" : "Reservas (" + (pend ? pend + " pendiente" + (pend > 1 ? "s" : "") : its.length) + ")"}</button>` : ""}${ed ? `<button class="btn sm" data-act="pagoProv" data-id="${p.id}">Registrar pago</button>` : ""}</div></div>
+        ${open ? `<div class="fn-nest">${its.map(itemRow).join("")}</div>` : ""}`;
+    };
+    const drvRow = d => `<div class="fn-li"><div class="ic">${esc(initials(d.name))}</div><div class="tx"><b>${esc(d.name)}</b><small>servicios ${fUsd(d.jobs)} + gastos que pagó ${fUsd(d.expenses)} · pagado ${fUsd(d.paid)}</small></div>${st(d)}
+      <div class="bt">${ed ? `<button class="btn sm" data-act="pagoDrv" data-id="${d.id}">Registrar pago</button>` : ""}</div></div>`;
+    const usdAcc = D.acc.filter(a => a.active && (a.currency === "USD" || a.currency === "USDT"));
+    const gastos = F.moves.filter(m => m.kind === "gasto_general" && String(m.day).slice(0, 7) === ym);
+    const noProv = D.items.filter(i => !i.provider_id);
+    return `<div class="pv-head lg-head"><div><h3>Pagos</h3><small>Lo que hay que pagar surge de los itinerarios cerrados y de Logística. Acá se registra cuándo y cómo se pagó, reserva por reserva.</small></div>
+        <div class="lg-tools fn-tools">${ed ? `<button class="btn" data-act="pagoProv">+ Pago a proveedor</button><button class="btn" data-act="pagoDrv">+ Pago a chofer</button><button class="btn gold" data-act="gasto">+ Gasto general</button>` : ""}</div></div>
+      ${S.unassigned.length ? `<div class="card fn-card amber"><h3>Gastos de logística pagados por Jeito: ¿de qué cuenta salieron? <span>${S.unassigned.length}</span></h3>
+        ${S.unassigned.map(x => `<div class="fn-li"><div class="ic">${fIcon("gasto")}</div><div class="tx"><b>${esc(dShort(x.day))} · ${esc((EXP_CAT[x.category] || x.category).replace(/^\S+\s/, ""))}</b><small>${esc(x.method || "")}${x.description ? " · " + esc(x.description) : ""}</small></div><div class="am">${fUsd(x.amount)}</div><div class="bt">${ed ? `<button class="btn sm" data-act="assign" data-id="${x.id}">Asignar</button>` : ""}</div></div>`).join("")}
+        ${ed ? `<div class="fn-acts"><select id="fnAssignAcc" class="s">${usdAcc.map(a => `<option value="${a.id}">${esc(a.name)}</option>`).join("")}</select><button class="btn primary" data-act="assign">Asignar todos a esa cuenta</button></div>` : ""}
+        <p class="fn-note">Hasta que se asignan, estos gastos cuentan como costo pero no descuentan el saldo de ninguna cuenta.</p></div>` : ""}
+      <div class="fn-cols two"><div class="card fn-card"><h3>Proveedores <span>${D.provDue ? "por pagar " + fUsd(D.provDue) : "al día"}</span></h3>
+        ${D.provs.map(provRow).join("") || `<div class="empty">Todavía no hay nada para pagar a proveedores.</div>`}
+        ${noProv.length ? `<div class="fn-sep">Servicios sin proveedor asignado</div><div class="fn-nest">${noProv.map(itemRow).join("")}</div>` : ""}
+        <p class="fn-note">“Confirmado” es el costo de todos los servicios de itinerarios cerrados, realizados o por realizar. Si el proveedor cobra distinto al catálogo, se corrige con “Costo real”.</p></div>
+      <div class="card fn-card"><h3>Choferes <span>${D.drvDue ? "por pagar " + fUsd(D.drvDue) : "al día"}</span></h3>
+        ${D.drvs.map(drvRow).join("") || `<div class="empty">Todavía no hay nada para pagar a choferes.</div>`}
+        <p class="fn-note">Incluye los servicios terminados y los gastos que el chofer pagó por su cuenta.</p></div></div>
+      <div class="card fn-card"><h3>Gastos generales de ${esc(periodLabel(ym))} <span>${fUsd(gastos.filter(m => !m.voided).reduce((s, m) => s + Number(m.usd), 0))}</span></h3>
+        ${gastos.map(m => finMoveHTML(m)).join("") || `<div class="empty">Ningún gasto general en este mes.</div>`}
+        <p class="fn-note">Publicidad, sistema, contador… Se pagan con la cuenta común de la empresa (su ${nf(D.company.pct)}%); no reducen la ganancia que se reparte.</p></div>`;
+  }
+
+  async function finAssign(ids) {
+    const sel = $("#fnAssignAcc"); if (!sel || !sel.value) return toast("Primero creá una cuenta en dólares.", "bad");
+    try { const n = await db.rpcOk("fin_assign_expenses", { p_ids: ids, p_account: sel.value }); toast(n + " gasto" + (n === 1 ? "" : "s") + " asignado" + (n === 1 ? "" : "s") + ".", "ok"); } catch (err) { toast(explainError(err), "bad"); }
+    renderFin();
+  }
+
+  /* ---------- Reparto ---------- */
+  function finRepartoHTML(D) {
+    const S = D.S, F = state.fin, mo = S.month, c = mo.calc, lab = periodLabel(F.month), ed = S.can_edit, P = D.partners;
+    let top = "";
+    if (!c) top = `<div class="placeholder"><b>${esc(cap1(lab))} no tiene cierre propio</b>Quedó incluido en el cierre de ${esc(periodLabel(String(mo.covered_by || "").slice(0, 7)))}.</div>`;
+    else {
+      const names = c.partners || S.partners, p3 = 100 - Number(c.p1) - Number(c.p2);
+      const flags = t => [t.late ? "terminó el " + fmtDate(t.end) : "", Number(t.no_cost) ? t.no_cost + " servicio" + (t.no_cost > 1 ? "s" : "") + " sin costo cargado" : "", !mo.closed && Number(t.jobs_open) ? t.jobs_open + " traslado" + (t.jobs_open > 1 ? "s" : "") + " sin terminar" : "", !mo.closed && r2(t.vendido - t.cobrado) > 0.005 ? "por cobrar " + fUsd(t.vendido - t.cobrado) : ""].filter(Boolean);
+      const checks = [];
+      if (!mo.closed) {
+        const unpaid = c.trips.filter(t => r2(t.vendido - t.cobrado) > 0.005), open = c.trips.filter(t => Number(t.jobs_open)), nocost = c.trips.filter(t => Number(t.no_cost));
+        checks.push(unpaid.length ? ["w", unpaid.length + " viaje" + (unpaid.length > 1 ? "s" : "") + " sin cobrar del todo (faltan " + fUsd(unpaid.reduce((s, t) => s + t.vendido - t.cobrado, 0)) + ")"] : ["o", c.trips.length ? "Los viajes están cobrados completos" : "No hay viajes terminados en este mes"]);
+        if (open.length) checks.push(["w", open.length + " viaje" + (open.length > 1 ? "s" : "") + " con traslados sin marcar como terminados en Logística"]);
+        if (nocost.length) checks.push(["w", nocost.length + " viaje" + (nocost.length > 1 ? "s" : "") + " con servicios sin costo cargado: la ganancia puede estar sobrestimada"]);
+        if (D.provDue + D.drvDue > 0.005) checks.push(["i", "Quedan por pagar " + fUsd(D.provDue + D.drvDue) + " a proveedores y choferes: ese importe queda reservado, no se reparte"]);
+        if (S.unassigned.length) checks.push(["w", S.unassigned.length + " gasto" + (S.unassigned.length > 1 ? "s" : "") + " de logística sin cuenta asignada"]);
+      }
+      top = `<div class="fn-cols two"><div>
+        <div class="card fn-card"><h3>${mo.closed || mo.can_close ? "Viajes terminados en" : "Viajes que terminan en"} ${esc(lab)} <span>${c.trips.length}</span></h3>
+          ${c.trips.map(t => `<div class="fn-li link" data-act="trip" data-id="${esc(t.client_id)}"><div class="ic">${esc(String(t.number || "").slice(-2))}</div><div class="tx"><b>${esc(t.name)}</b><small>vendido ${nf(t.vendido)} · costos ${nf(t.costo)}</small>${flags(t).map(x => `<small class="warnc">⚠ ${esc(x)}</small>`).join("")}</div><div class="am ${t.ganancia >= 0 ? "ok" : "bad"}">${t.ganancia >= 0 ? "+ " : ""}${fUsd(t.ganancia)}</div></div>`).join("") || `<div class="empty">Ningún viaje terminó en ${esc(lab)}.</div>`}
+          ${c.trips.length ? `<p class="fn-note">Tocando un viaje se ve el detalle: lo que pagó el cliente y el costo de cada servicio, chofer y gasto.</p>` : ""}</div>
+        ${c.adjustments.length ? `<div class="card fn-card"><h3>Ajustes de viajes ya repartidos <span>${fUsd(c.g_adj)}</span></h3>
+          ${c.adjustments.map(x => `<div class="fn-li link" data-act="trip" data-id="${esc(x.client_id)}"><div class="ic">±</div><div class="tx"><b>${esc(x.name || "Cliente")}</b><small>${x.gone ? "ya no tiene itinerario cerrado" : "antes: vendido " + nf(x.v0) + " · costos " + nf(x.c0) + " → ahora: " + nf(x.v1) + " · " + nf(x.c1)}</small></div><div class="am ${x.delta >= 0 ? "ok" : "bad"}">${x.delta >= 0 ? "+ " : ""}${fUsd(x.delta)}</div></div>`).join("")}
+          <p class="fn-note">Algo cambió después de repartir (un gasto cargado tarde, un costo real). El mes cerrado no se modifica: la diferencia entra acá.</p></div>` : ""}
+        ${c.loose.length || Number(c.loose_adj) ? `<div class="card fn-card"><h3>Gastos de logística sin viaje asignado <span>${fUsd(-Number(c.loose_total))}</span></h3>
+          ${c.loose.map(x => `<div class="fn-li"><div class="ic">${fIcon("gasto")}</div><div class="tx"><b>${esc(dShort(x.day))} · ${esc((EXP_CAT[x.category] || x.category).replace(/^\S+\s/, ""))}</b><small>pagó ${x.paid_by === "jeito" ? "Jeito" : "el chofer"}${x.description ? " · " + esc(x.description) : ""}</small></div><div class="am">${fUsd(-x.amount)}</div></div>`).join("")}
+          ${Number(c.loose_adj) ? `<div class="fn-li"><div class="ic">±</div><div class="tx"><b>Gastos de meses ya cerrados</b><small>cargados o anulados después del cierre</small></div><div class="am">${fUsd(-Number(c.loose_adj))}</div></div>` : ""}
+          <p class="fn-note">Combustible, lavado, taller… que no corresponden a un viaje en particular: reducen la ganancia del mes.</p></div>` : ""}
+      </div><div>
+        <div class="card fn-card"><h3>Cuenta del reparto ${mo.closed ? `<span class="fn-pill g">✓ Cerrado el ${esc(fmtDateLong(mo.closed_at).slice(0, 10))}</span>` : `<span class="fn-pill y">Sin cerrar</span>`}</h3>
+          ${mo.closed ? `<p class="fn-note" style="margin:0 0 8px">${mo.requested_by ? "Lo preparó " + esc(whoName(mo.requested_by)) + " y lo aprobó " + esc(whoName(mo.closed_by)) + "." : "Lo cerró " + esc(whoName(mo.closed_by)) + "."}</p>` : ""}
+          ${finLine("Vendido", fUsd(c.vendido))}${finLine("Costos de los viajes", fUsd(-Number(c.costos)))}
+          ${Number(c.g_adj) ? finLine("Ajustes de viajes ya repartidos", fUsd(c.g_adj)) : ""}${Number(c.loose_total) ? finLine("Gastos de logística sin viaje asignado", fUsd(-Number(c.loose_total))) : ""}
+          ${finLine("<b>Ganancia · 100%</b>", fUsd(c.ganancia), "l")}
+          ${finLine(esc(names[0]) + " · " + nf(c.p1) + "%", fUsd(c.share1))}${finLine(esc(names[1]) + " · " + nf(c.p2) + "%", fUsd(c.share2))}${finLine("Empresa (cuenta común) · " + nf(p3) + "%", fUsd(c.company))}
+          ${mo.closed ? `<div class="fn-acts"><button class="btn primary" data-act="liq">Liquidación del mes (PDF)</button></div>` : ""}</div>
+        ${!mo.closed ? `<div class="card fn-card amber"><h3>Antes de cerrar</h3>${checks.map(x => `<div class="fn-chk ${x[0]}">${x[0] === "o" ? "✓" : x[0] === "w" ? "⚠" : "·"} ${esc(x[1])}</div>`).join("")}
+          <p class="fn-note">Se puede cerrar igual. Lo que cambie después entra como ajuste en el mes siguiente, a la vista de los dos socios.</p></div>${finCloseBoxHTML(D)}` : ""}
+      </div></div>`;
+    }
+    const mvP = k => F.moves.filter(m => (m.kind === "retiro" || m.kind === "aporte") && m.partner === k && !m.voided).map(m => ({ day: m.day, html: finMoveHTML(m, { short: true }) }))
+      .concat((S.closings || []).map(x => ({ day: monthEnd(x.month.slice(0, 7)), html: `<div class="fn-li"><div class="ic in">＋</div><div class="tx"><b>Reparto de ${esc(periodLabel(x.month.slice(0, 7)))}</b></div><div class="am ok">${Number(x["share" + k]) >= 0 ? "+ " : ""}${fUsd(x["share" + k])}</div></div>` })))
+      .sort((a, b) => String(b.day).localeCompare(String(a.day))).slice(0, 5).map(x => x.html).join("");
+    const gastos = F.moves.filter(m => m.kind === "gasto_general" && !m.voided).slice(0, 4);
+    return `${top}
+      <div class="pv-head lg-head" style="margin-top:22px"><div><h3>Cuenta de cada socio y de la empresa</h3><small>Acumulado desde el primer cierre: lo que le corresponde, lo que retiró y su saldo a favor.</small></div>
+        <div class="lg-tools fn-tools">${ed ? `<button class="btn" data-act="socios">Socios y porcentajes</button>` : ""}</div></div>
+      <div class="fn-cols three">${P.map(p => `<div class="card fn-card"><div class="fn-who"><div class="av">${esc(initials(p.name))}</div><div class="grow"><b>${esc(p.name)}</b><small>Socio · ${nf(p.pct)}%</small></div></div>
+          ${finLine("Le corresponde", fUsd(p.entitled))}${finLine(p.withdrawn >= 0 ? "Retiró" : "Aportó", fUsd(-p.withdrawn))}${finLine("<b>Saldo a favor</b>", `<span class="${p.balance >= 0 ? "ok" : "bad"}">${fUsd(p.balance)}</span>`, "l")}
+          <div class="fn-sub">${mvP(p.k) || `<div class="empty" style="padding:12px">Sin movimientos todavía.</div>`}</div>
+          ${ed ? `<div class="fn-acts"><button class="btn" data-act="retiro" data-p="${p.k}">Registrar retiro</button><button class="btn ghost" data-act="aporte" data-p="${p.k}">Registrar aporte</button></div>` : ""}</div>`).join("")}
+        <div class="card fn-card"><div class="fn-who"><div class="av co">JM</div><div class="grow"><b>Empresa · cuenta común</b><small>${nf(D.company.pct)}% de cada mes</small></div></div>
+          ${finLine("Ingresó por repartos", fUsd(D.company.inn))}${finLine("Gastos generales", fUsd(-D.company.gastos))}
+          ${Math.abs(D.company.ajustes) > 0.005 ? finLine("Saldos iniciales y ajustes", fUsd(D.company.ajustes)) : ""}${Math.abs(D.company.fx) > 0.005 ? finLine(`Diferencia por cotización <span class="muted">(monedas que no son dólares)</span>`, fUsd(D.company.fx)) : ""}
+          ${finLine("<b>Saldo de la cuenta común</b>", `<span class="${D.company.balance >= 0 ? "ok" : "bad"}">${fUsd(D.company.balance)}</span>`, "l")}
+          <div class="fn-sub">${gastos.map(m => finMoveHTML(m, { noVoid: true })).join("") || `<div class="empty" style="padding:12px">Sin gastos generales todavía.</div>`}</div>
+          ${ed ? `<div class="fn-acts"><button class="btn" data-act="gasto">Registrar gasto general</button></div>` : ""}</div></div>
+      ${(S.closings || []).length ? `<div class="card fn-card" style="margin-top:14px"><h3>Meses cerrados</h3>${S.closings.map(x => `<div class="fn-li link" data-act="gomonth" data-t="rep" data-m="${esc(x.month.slice(0, 7))}"><div class="ic">✓</div><div class="tx"><b>${esc(cap1(periodLabel(x.month.slice(0, 7))))}</b><small>${x.requested_by ? "preparó " + esc(whoName(x.requested_by)) + " · aprobó " + esc(whoName(x.closed_by)) : "cerró " + esc(whoName(x.closed_by))} · ${esc(fmtDateLong(x.closed_at).slice(0, 10))}</small></div><div class="am">${fUsd(x.ganancia)}</div></div>`).join("")}
+        <p class="fn-note">Entrando a un mes cerrado se puede imprimir su liquidación.</p></div>` : ""}
+      <p class="fn-note">Los dos socios ven exactamente lo mismo. Cada movimiento indica quién lo registró y cuándo, y no se puede borrar.</p>`;
+  }
+  // preparar / aprobar / rechazar el cierre (uno lo prepara, otro usuario de Dirección lo aprueba)
+  function finCloseBoxHTML(D) {
+    const S = D.S, F = state.fin, mo = S.month, lab = periodLabel(F.month), rq = S.request, rj = S.rejected, ed = S.can_edit;
+    let h = "";
+    if (rj && !rq && rj.month.slice(0, 7) === F.month) h += `<div class="lg-alert">${esc(userName(rj.by))} rechazó el cierre de ${esc(lab)} el ${esc(fmtDateLong(rj.at).slice(0, 10))}: “${esc(rj.note || "")}”. Corregí lo que haga falta y preparalo de nuevo.</div>`;
+    if (rq && rq.month.slice(0, 7) === F.month) {
+      h += `<div class="card fn-card fn-req"><h3>Cierre preparado <span class="fn-pill y">Esperando aprobación</span></h3>
+        <p class="fn-note" style="margin-top:0">Lo preparó <b>${esc(userName(rq.requested_by))}</b> el ${esc(fmtDateLong(rq.requested_at))}. ${rq.mine ? "Lo tiene que aprobar " + esc(finApproverNames(rq.requested_by) || "otro usuario de Dirección") + "." : ed ? "Revisá los números de esta pantalla y, si están bien, aprobalo." : ""}</p>
+        ${ed ? `<div class="fn-acts">${rq.mine ? `<button class="btn ghost danger" data-act="cancelreq">Cancelar el cierre preparado</button>` : `<button class="btn gold" data-act="approve" style="flex:1">Aprobar y repartir</button><button class="btn ghost danger" data-act="reject">Rechazar</button>`}</div>` : ""}</div>`;
+    } else if (rq) h += `<div class="lg-alert warn">Hay un cierre preparado de ${esc(periodLabel(rq.month.slice(0, 7)))} esperando aprobación. Hasta que se resuelva no se puede preparar otro.</div>`;
+    else if (ed && mo.can_close) h += (D.approvers.length < 2 ? `<div class="lg-alert">Para cerrar un mes hacen falta dos usuarios de Dirección activos: uno lo prepara y el otro lo aprueba.</div>` : "")
+      + `<button class="btn gold fn-close" data-act="propose">Preparar el cierre de ${esc(lab)}</button><p class="fn-note" style="margin-top:0">Vos lo preparás y ${esc(finApproverNames(S.me) || "otro usuario de Dirección")} lo aprueba. Recién entonces se reparte.</p>`;
+    else if (ed) h += `<div class="lg-alert warn">${esc(cap1(lab))} todavía no terminó: se puede cerrar a partir del 1 de ${esc(MESES[(+F.month.slice(5) % 12)])}.</div>`;
+    return h;
+  }
+  async function finPropose() {
+    const F = state.fin, S = F.S, c = S.month.calc, lab = periodLabel(F.month); if (!c || S.month.closed) return;
+    const names = c.partners || S.partners;
+    const ok = await askModal({ title: "Preparar el cierre de " + lab, ok: "Preparar el cierre",
+      html: `<p>Queda a la espera de la aprobación de ${esc(finApproverNames(S.me) || "otro usuario de Dirección")}. Recién cuando lo apruebe se reparte.</p>
+        ${finLine("<b>Ganancia del mes</b>", fUsd(c.ganancia))}${finLine(esc(names[0]) + " · " + nf(c.p1) + "%", fUsd(c.share1))}${finLine(esc(names[1]) + " · " + nf(c.p2) + "%", fUsd(c.share2))}${finLine("Empresa (cuenta común)", fUsd(c.company))}<div style="height:14px"></div>` });
+    if (!ok) return;
+    try { await db.rpcOk("fin_propose_close", { p_month: F.month + "-01" }); toast("Cierre preparado. Falta la aprobación.", "ok"); } catch (err) { toast(explainError(err), "bad"); }
+    renderFin();
+  }
+  async function finDecide(a) {
+    const F = state.fin, S = F.S, rq = S.request; if (!rq) return;
+    const lab = periodLabel(rq.month.slice(0, 7)), action = a === "approve" ? "aprobar" : a === "reject" ? "rechazar" : "cancelar"; let note = null;
+    if (a === "approve") {
+      const ok = await askModal({ title: "Aprobar el cierre de " + lab, ok: "Aprobar y repartir",
+        html: `<p>Lo preparó ${esc(userName(rq.requested_by))}. Al aprobarlo el mes queda fijo y se le acredita a cada uno su parte. Si después cambia algo, entra como ajuste en el mes siguiente.</p>
+          ${finLine("<b>Ganancia del mes</b>", fUsd(rq.ganancia))}${finLine(esc(S.partners[0]), fUsd(rq.share1))}${finLine(esc(S.partners[1]), fUsd(rq.share2))}${finLine("Empresa (cuenta común)", fUsd(rq.company))}<div style="height:14px"></div>` });
+      if (!ok) return;
+    } else if (a === "reject") {
+      note = await askModal({ title: "Rechazar el cierre de " + lab, input: "¿Qué hay que corregir? Lo ve quien lo preparó.", long: true, ok: "Rechazar el cierre", cancel: "Volver", danger: true });
+      if (!note) return;
+    } else {
+      const ok = await askModal({ title: "Cancelar el cierre preparado", text: "El cierre de " + lab + " deja de estar a la espera de aprobación. Se puede preparar de nuevo en cualquier momento.", ok: "Cancelar el cierre", cancel: "Volver", danger: true });
+      if (!ok) return;
+    }
+    try {
+      const r = await db.rpcOk("fin_decide_close", { p_id: rq.id, p_action: action, p_note: note });
+      if (r && r.ok === false) toast("Los números cambiaron después de prepararlo (antes " + fUsd(r.before) + ", ahora " + fUsd(r.now) + "). Hay que prepararlo de nuevo.", "bad");
+      else toast(a === "approve" ? cap1(lab) + " cerrado y repartido." : a === "reject" ? "Cierre rechazado." : "Cierre cancelado.", "ok");
+    } catch (err) { toast(explainError(err), "bad"); }
+    renderFin();
+  }
+
+  /* ---------- liquidación mensual (para imprimir o guardar en PDF) ---------- */
+  function finLiquidacion() {
+    const F = state.fin, D = F.D, S = D.S, mo = S.month, c = mo.calc; if (!mo.closed || !c) return;
+    const ym = F.month, first = ym + "-01", end = monthEnd(ym), names = c.partners || S.partners, p3 = 100 - Number(c.p1) - Number(c.p2);
+    const prev = (S.closings || []).map(x => x.month).filter(m => m < first).sort().pop();           // cierre anterior, si hubo
+    const from = prev ? addDays(monthEnd(prev.slice(0, 7)), 1) : "0000-00-00";
+    const sum = (l, f) => l.reduce((s, x) => s + (Number(f(x)) || 0), 0), u = n => { const r = r2(n); return (r < 0 ? "− " : "") + nf(Math.abs(r)); }, dl = ymd => { const p = ymd.split("-"); return p[2] + "/" + p[1] + "/" + p[0]; };
+    const mv = F.moves.filter(m => !m.voided), inP = m => m.day >= from && m.day <= end, before = m => m.day < from, old = (S.closings || []).filter(x => x.month < first);
+    const P = [1, 2].map(k => {
+      const w = mv.filter(m => (m.kind === "retiro" || m.kind === "aporte") && m.partner === k);
+      const prevBal = sum(old, x => x["share" + k]) + sum(w.filter(before), m => m.usd * m.dir), ret = sum(w.filter(m => inP(m) && m.kind === "retiro"), m => m.usd), apo = sum(w.filter(m => inP(m) && m.kind === "aporte"), m => m.usd), share = Number(c["share" + k]);
+      return { name: names[k - 1], prevBal, share, ret, apo, bal: prevBal + share + apo - ret };
+    });
+    const gas = mv.filter(m => m.kind === "gasto_general"), aj = mv.filter(m => m.kind === "ajuste");
+    const coPrev = sum(old, x => x.company) - sum(gas.filter(before), m => m.usd) + sum(aj.filter(before), m => m.usd * m.dir);
+    const coGas = sum(gas.filter(inP), m => m.usd), coAj = sum(aj.filter(inP), m => m.usd * m.dir), coBal = coPrev + Number(c.company) - coGas + coAj;
+    const byDay = (a, b) => String(a.day).localeCompare(String(b.day)) || a.seq - b.seq;
+    const wd = mv.filter(m => (m.kind === "retiro" || m.kind === "aporte") && inP(m)).sort(byDay), gl = gas.filter(inP).sort(byDay);
+    const tr = (cells, nr, total) => `<tr class="${total ? "t" : ""}">${cells.map((x, i) => `<td class="${String(x).startsWith("@") ? "x " : ""}${i >= cells.length - nr ? "r" : ""}">${String(x).replace(/^@/, "")}</td>`).join("")}</tr>`;
+    const el = document.createElement("div"); el.id = "printArea";
+    el.innerHTML = `<div class="pr-bar"><button class="btn" id="prClose">Cerrar</button><button class="btn gold" id="prGo">Imprimir o guardar en PDF</button></div>
+      <div class="pr-sheet">
+        <div class="pr-head"><div class="pr-brand"><b>JEITO <span>MIAMI</span></b><small>Liquidación mensual entre socios</small></div><div class="pr-title"><h1>${esc(cap1(periodLabel(ym)))}</h1><small>Importes en dólares estadounidenses (US$)</small></div></div>
+        <div class="pr-meta">Período: ${prev ? "del " + dl(from) + " al " + dl(end) : "hasta el " + dl(end)} · ${mo.requested_by ? "Preparó: " + esc(whoName(mo.requested_by)) + " · Aprobó: " + esc(whoName(mo.closed_by)) : "Cerró: " + esc(whoName(mo.closed_by))} el ${esc(fmtDateLong(mo.closed_at))}</div>
+        <h2>1. Resultado del período</h2>
+        <table><thead><tr><th>Nº</th><th>Cliente</th><th class="x">Viaje</th><th class="r">Vendido</th><th class="r">Costos</th><th class="r">Ganancia</th></tr></thead><tbody>
+          ${c.trips.map(t => tr([esc(t.number), esc(t.name), "@" + esc(fmtDate(t.start)) + " al " + esc(fmtDate(t.end)), u(t.vendido), u(t.costo), u(t.ganancia)], 3)).join("") || `<tr><td colspan="6">Sin viajes terminados en el período.</td></tr>`}
+          ${c.adjustments.map(x => tr([esc(x.number || ""), esc(x.name || "") + " · ajuste de un viaje ya liquidado", "@", u(x.v1 - x.v0), u(x.c1 - x.c0), u(x.delta)], 3)).join("")}
+          ${Number(c.loose_total) ? tr(["", "Gastos de logística sin viaje asignado (" + c.loose.length + ")", "@", "", u(c.loose_total), u(-Number(c.loose_total))], 3) : ""}
+          ${tr(["", "Ganancia del período", "@", "", "", u(c.ganancia)], 3, true)}</tbody></table>
+        <h2>2. Distribución de la ganancia</h2>
+        <table><tbody>${tr([esc(names[0]), nf(c.p1) + "%", u(c.share1)], 2)}${tr([esc(names[1]), nf(c.p2) + "%", u(c.share2)], 2)}${tr(["Empresa (cuenta común)", nf(p3) + "%", u(c.company)], 2)}${tr(["Total", "100%", u(c.ganancia)], 2, true)}</tbody></table>
+        <h2>3. Cuenta de cada socio al ${dl(end)}</h2>
+        <table><thead><tr><th>Concepto</th><th class="r">${esc(P[0].name)}</th><th class="r">${esc(P[1].name)}</th></tr></thead><tbody>
+          ${tr(["Saldo anterior", u(P[0].prevBal), u(P[1].prevBal)], 2)}${tr(["Participación del período", u(P[0].share), u(P[1].share)], 2)}
+          ${P[0].apo || P[1].apo ? tr(["Aportes", u(P[0].apo), u(P[1].apo)], 2) : ""}${tr(["Retiros", u(-P[0].ret), u(-P[1].ret)], 2)}${tr(["Saldo a favor", u(P[0].bal), u(P[1].bal)], 2, true)}</tbody></table>
+        <h2>4. Cuenta común de la empresa al ${dl(end)}</h2>
+        <table><tbody>${tr(["Saldo anterior", u(coPrev)], 1)}${tr(["Participación del período", u(c.company)], 1)}${tr(["Gastos generales", u(-coGas)], 1)}${coAj ? tr(["Saldos iniciales y ajustes", u(coAj)], 1) : ""}${tr(["Saldo", u(coBal)], 1, true)}</tbody></table>
+        <p class="pr-note">No incluye diferencias por cotización de las cuentas en otras monedas, que se calculan al día.</p>
+        ${wd.length ? `<h2>5. Retiros y aportes del período</h2><table><thead><tr><th>Fecha</th><th>Socio</th><th class="x">Cuenta</th><th class="x">Registró</th><th class="r">Importe</th></tr></thead><tbody>
+          ${wd.map(m => tr([dl(m.day), esc(names[m.partner - 1]) + " · " + (m.kind === "retiro" ? "retiro" : "aporte"), "@" + esc((finAcc(m.account_id) || {}).name || ""), "@" + esc(whoName(m.created_by)), u(m.usd * m.dir)], 1)).join("")}</tbody></table>` : ""}
+        ${gl.length ? `<h2>${wd.length ? 6 : 5}. Gastos generales del período</h2><table><thead><tr><th>Fecha</th><th>Concepto</th><th class="x">Cuenta</th><th class="x">Registró</th><th class="r">Importe</th></tr></thead><tbody>
+          ${gl.map(m => tr([dl(m.day), esc(m.category || "") + (m.note ? " · " + esc(m.note) : ""), "@" + esc((finAcc(m.account_id) || {}).name || ""), "@" + esc(whoName(m.created_by)), u(m.usd)], 1)).join("")}</tbody></table>` : ""}
+        <div class="pr-sign"><div>${esc(names[0])}</div><div>${esc(names[1])}</div></div>
+        <div class="pr-foot">Emitido el ${esc(fmtDateLong(new Date().toISOString()))} por ${esc(state.me.display_name)} desde el sistema interno de Jeito Miami. Documento de uso interno entre socios; no reemplaza la contabilidad ni tiene validez fiscal.</div>
+      </div>`;
+    document.body.appendChild(el); document.body.classList.add("printing");
+    const close = () => { el.remove(); document.body.classList.remove("printing"); };
+    $("#prClose").addEventListener("click", close);
+    $("#prGo").addEventListener("click", () => window.print());
+  }
+
+  /* ---------- Movimientos ---------- */
+  function finMovsHTML(D) {
+    const F = state.fin, S = D.S, ed = S.can_edit, g = F.movG || "", ym = F.month;
+    const chip = (v, l) => `<span class="chip ${g === v ? "on" : ""}" data-act="filter" data-k="movG" data-v="${v}">${l}</span>`;
+    let list = F.moves.filter(m => F.movAll === "1" || String(m.day).slice(0, 7) === ym);
+    if (g === "void") list = list.filter(m => m.voided); else if (g) list = list.filter(m => FIN_GROUPS[g].includes(m.kind));
+    if (F.movAcc) list = list.filter(m => m.account_id === F.movAcc);
+    list = list.slice().sort((a, b) => String(b.day).localeCompare(String(a.day)) || b.seq - a.seq);
+    F.movList = list;
+    const exp = (S.exp_paid || []).filter(x => (F.movAll === "1" || String(x.day).slice(0, 7) === ym) && (!F.movAcc || x.account_id === F.movAcc) && (!g || g === "gas"));
+    return `<div class="pv-head lg-head"><div><h3>Movimientos</h3><small>${F.movAll === "1" ? "Todos los meses" : cap1(periodLabel(ym))} · todos los ingresos y egresos, con quién los registró. Nada se borra: se anula con el motivo.</small></div>
+        <div class="lg-tools fn-tools">${ed ? `<button class="btn" data-act="pase">Transferencia entre cuentas</button><button class="btn" data-act="ajuste">Saldo inicial / ajuste</button><button class="btn" data-act="cuentas">Cuentas</button>` : ""}<button class="btn" data-act="csv">Exportar a Excel</button></div></div>
+      <div class="fn-filters"><div class="chips">${chip("", "Todos")}${chip("cob", "Cobros")}${chip("pag", "Pagos")}${chip("gas", "Gastos")}${chip("soc", "Socios")}${chip("pas", "Transferencias y ajustes")}${chip("void", "Anulados")}</div>
+        <select id="fnMovAcc" class="s"><option value="">Todas las cuentas</option>${D.acc.map(a => `<option value="${a.id}" ${F.movAcc === a.id ? "selected" : ""}>${esc(a.name)}</option>`).join("")}</select>
+        <span class="chip ${F.movAll === "1" ? "on" : ""}" data-act="filter" data-k="movAll" data-v="${F.movAll === "1" ? "" : "1"}">Todos los meses</span></div>
+      <div class="card fn-card">${list.map(m => finMoveHTML(m)).join("") || `<div class="empty">No hay movimientos ${g || F.movAcc ? "con este filtro " : ""}en ${F.movAll === "1" ? "ningún mes" : esc(periodLabel(ym))}.</div>`}
+        ${exp.length ? `<div class="fn-sep">Gastos de logística pagados por Jeito (se cargan en Logística)</div>${exp.map(x => `<div class="fn-li"><div class="ic out">－</div><div class="tx"><b>${esc(dShort(x.day))} · ${esc((EXP_CAT[x.category] || x.category).replace(/^\S+\s/, ""))}</b><small>${esc((finAcc(x.account_id) || {}).name || "")}${x.description ? " · " + esc(x.description) : ""}</small></div><div class="am">− ${fUsd(x.amount)}</div><div class="bt"></div></div>`).join("")}` : ""}</div>`;
+  }
+  function finExport() {
+    const F = state.fin, rows = (F.movList || F.moves).slice().reverse();
+    const lines = [["Fecha", "Tipo", "Detalle", "Cuenta", "Moneda", "Entra/Sale", "Monto", "Cotización", "US$", "Nota", "Registró", "Anulado", "Motivo"]].concat(rows.map(m => {
+      const ac = finAcc(m.account_id) || {};
+      return [m.day, FIN_KIND[m.kind], finMoveText(m), ac.name || "", ac.currency || "", m.dir > 0 ? "entra" : "sale", Number(m.amount), Number(m.fx), m.kind === "pase" ? "" : Number(m.usd) * m.dir, m.note || "", whoName(m.created_by), m.voided ? "sí" : "", m.void_reason || ""];
+    }));
+    const csv = "﻿" + lines.map(r => r.map(x => `"${String(x == null ? "" : x).replace(/"/g, '""')}"`).join(";")).join("\r\n");
+    const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
+    a.download = "movimientos-" + (F.movAll === "1" ? "todos" : F.month) + ".csv"; a.click();
+  }
+
+  /* ---------- formularios ---------- */
+  function finMoveModal(kind, pre) {
+    pre = pre || {};
+    const F = state.fin, D = F.D, S = D.S, today = miamiToday(), accs = D.acc.filter(a => a.active), isIn = kind === "cobro" || kind === "aporte";
+    if (!accs.length) return toast("Primero creá una cuenta (Movimientos → Cuentas).", "bad");
+    const T = { cobro: ["Registrar cobro", "Lo que pagó el cliente, en la moneda en que lo pagó."], devolucion: ["Devolución a cliente", "Sale de una cuenta y reduce lo cobrado a ese cliente."], pago_proveedor: ["Pago a proveedor", "Reduce lo que se le debe a ese proveedor. Se puede indicar qué reservas se pagan."], pago_chofer: ["Pago a chofer", "Reduce lo que se le debe a ese chofer."],
+      gasto_general: ["Gasto general", "Se paga con la cuenta común de la empresa (su parte del reparto)."], retiro: ["Retiro de socio", "Reduce el saldo a favor de ese socio."], aporte: ["Aporte de socio", "Dinero que aporta un socio: aumenta su saldo a favor."], ajuste: ["Saldo inicial / ajuste", "Para registrar el saldo que ya había en una cuenta al empezar, o corregir una diferencia. Se imputa a la cuenta común de la empresa."] }[kind];
+    let who = "";
+    if (kind === "cobro" || kind === "devolucion") {
+      const withTrip = D.trips.slice().sort((a, b) => (b.falta > 0.005) - (a.falta > 0.005) || b.number - a.number), ids = new Set(withTrip.map(t => t.client_id));
+      const others = state.clients.filter(c => !c.deleted_at && !ids.has(String(c.id))).sort((a, b) => b.number - a.number);
+      who = `<div class="field"><label>Cliente</label><select name="client_id" required><option value="">Elegí…</option><optgroup label="Con itinerario cerrado o seña">${withTrip.map(t => `<option value="${esc(t.client_id)}" ${pre.client_id === t.client_id ? "selected" : ""}>Nº ${esc(t.number)} · ${esc(t.name)}${t.falta > 0.005 ? " — falta " + fUsd(t.falta) : ""}</option>`).join("")}</optgroup><optgroup label="Otros clientes (seña)">${others.map(c => `<option value="${esc(c.id)}">Nº ${esc(c.number)} · ${esc(fullName(c))}</option>`).join("")}</optgroup></select></div>`;
+    } else if (kind === "pago_proveedor") {
+      const list = ((state.cat || {}).providers || []).filter(p => p.active || p.id === pre.provider_id);
+      who = `<div class="field"><label>Proveedor</label><select name="provider_id" required><option value="">Elegí…</option>${list.map(p => { const x = D.provs.find(y => y.id === p.id); return `<option value="${p.id}" ${pre.provider_id === p.id ? "selected" : ""}>${esc(p.name)}${x && x.falta > 0.005 ? " — por pagar " + fUsd(x.falta) : ""}</option>`; }).join("")}</select></div><div id="fmItems"></div>`;
+    } else if (kind === "pago_chofer") {
+      const list = ((state.fleet || {}).drivers || []).filter(d => d.active || d.id === pre.driver_id);
+      who = `<div class="field"><label>Chofer</label><select name="driver_id" required><option value="">Elegí…</option>${list.map(d => { const x = D.drvs.find(y => y.id === d.id); return `<option value="${d.id}" ${pre.driver_id === d.id ? "selected" : ""}>${esc(d.name)}${x && x.falta > 0.005 ? " — por pagar " + fUsd(x.falta) : ""}</option>`; }).join("")}</select></div>`;
+    } else if (kind === "retiro" || kind === "aporte") {
+      who = `<div class="field"><label>Socio</label><select name="partner">${D.partners.map(p => `<option value="${p.k}" ${String(pre.partner) === String(p.k) ? "selected" : ""}>${esc(p.name)} — saldo a favor ${fUsd(p.balance)}</option>`).join("")}</select></div>`;
+    } else if (kind === "gasto_general") {
+      who = `<div class="field"><label>Tipo de gasto</label><select name="category">${FIN_CATS.map(x => `<option>${esc(x)}</option>`).join("")}</select></div>`;
+    } else if (kind === "ajuste") {
+      who = `<div class="field"><label>¿Ingresa o sale dinero de la cuenta?</label><select name="dir"><option value="1">Ingresa (saldo inicial, diferencia a favor)</option><option value="-1">Sale (diferencia en contra)</option></select></div>`;
+    }
+    openModal(`<h3>${T[0]}</h3><p>${T[1]}</p><form id="fmForm">${who}
+      <div class="grid2"><div class="field"><label>${isIn || kind === "ajuste" ? "¿En qué cuenta?" : "¿De qué cuenta salió?"}</label><select name="account_id">${accs.map(a => `<option value="${a.id}">${esc(a.name)} (${esc(FIN_CUR[a.currency])})</option>`).join("")}</select></div>
+        <div class="field"><label>Fecha</label><input type="date" name="day" value="${today}" max="${addDays(today, 1)}" required></div></div>
+      <div class="grid2"><div class="field"><label id="fmAmtL">Monto</label><input name="amount" inputmode="decimal" required placeholder="0" autocomplete="off"></div>
+        <div class="field" id="fmFxBox"><label id="fmFxL">Cotización del día</label><input name="fx" inputmode="decimal" autocomplete="off"></div></div>
+      <div class="fn-eq hidden" id="fmEq"></div>
+      <div class="field"><label>${kind === "ajuste" ? "Motivo (obligatorio)" : "Nota (opcional)"}</label><input name="note" maxlength="300" ${kind === "ajuste" ? "required" : ""} placeholder="${kind === "ajuste" ? "Ej.: saldo inicial al empezar a usar el sistema" : kind === "gasto_general" ? "Ej.: Instagram, dominio, contador…" : ""}"></div>
+      ${photoBoxHTML(null, true).replace("Foto para el cliente", "Comprobante (opcional)").replace("La ve al lado del servicio en su itinerario. JPG o PNG; la achicamos sola.", "Foto o captura. Solo la ve Dirección.")}
+      <div class="acts"><button type="button" class="btn" id="mCancel">Cancelar</button><button class="btn primary" type="submit">Guardar</button></div></form>`);
+    const f = $("#fmForm"), photo = wirePhotoBox(f); let fxTouched = false, amtTouched = false, lastCur = null, lastProv = null;
+    const picked = () => $$("input[name=it]:checked", f), pickedSum = () => picked().reduce((s, x) => s + Number(x.dataset.usd), 0);
+    const upd = () => {
+      const ac = accs.find(a => a.id === f.account_id.value) || accs[0], cur = ac.currency, eq = $("#fmEq");
+      $("#fmAmtL").textContent = "Monto en " + FIN_CUR_NAME[cur] + " (" + FIN_CUR[cur] + ")";
+      $("#fmFxBox").classList.toggle("hidden", cur === "USD");
+      $("#fmFxL").textContent = "Cotización del día (1 US$ = … " + FIN_CUR[cur] + ")";
+      if (cur !== lastCur) { lastCur = cur; if (cur !== "USD" && (!fxTouched || !f.fx.value)) { f.fx.value = D.rate(cur) ? String(D.rate(cur)).replace(".", ",") : ""; fxTouched = false; } }
+      const fx = cur === "USD" ? 1 : numMoney(f.fx.value);
+      if (kind === "pago_proveedor") {
+        if (f.provider_id.value !== lastProv) {
+          lastProv = f.provider_id.value;
+          const its = D.items.filter(i => i.provider_id === lastProv && i.left > 0.005);
+          $("#fmItems").innerHTML = its.length ? `<div class="field"><label>¿Qué reservas se pagan? (opcional)</label><div class="fn-checks">${its.map(i => `<label><input type="checkbox" name="it" value="${esc(i.client_id + "|" + i.key)}" data-usd="${i.left}"><span><b>${esc(dShort(i.day))} · ${esc(i.name || "")}</b><small>Nº ${esc(i.number)} · ${esc(i.client || "")}</small></span><em>${fUsd(i.left)}</em></label>`).join("")}</div>
+            <span class="help">Al tildar se completa el monto. Si se paga de más, la diferencia queda a cuenta del proveedor.</span></div>` : "";
+        }
+        if (!amtTouched && picked().length && fx > 0) f.amount.value = String(r2(pickedSum() * fx)).replace(".", ",");
+      }
+      const amt = numMoney(f.amount.value), usd = amt > 0 && fx > 0 ? r2(amt / fx) : null;
+      const parts = [];
+      if (cur !== "USD" && usd != null) parts.push(fCur(amt, cur) + " a " + nf(fx) + " = <b>" + fUsd(usd) + "</b>"); else if (usd != null && amt >= 1000) parts.push("<b>" + fUsd(usd) + "</b>");
+      if (kind === "cobro" && f.client_id.value) {
+        const t = D.trips.find(x => x.client_id === f.client_id.value);
+        if (t && t.vendido != null) {
+          const left = r2(t.falta - (usd || 0));
+          if (usd == null) parts.push(t.falta > 0.005 ? `Le falta pagar ${fUsd(t.falta)}. <button type="button" class="linkbtn" id="fmFill">Completar ese monto</button>` : "Ya tiene todo pagado.");
+          else parts.push(left > 0.005 ? "le quedan debiendo " + fUsd(left) : left < -0.005 ? "queda con " + fUsd(-left) + " a favor" : "queda saldado ✓");
+        } else if (!t || t.vendido == null) parts.push("Sin itinerario cerrado: queda como seña.");
+      }
+      if (kind === "retiro" && usd != null) { const p = D.partners.find(x => String(x.k) === f.partner.value); if (p && usd > p.balance + 0.005) parts.push(`<span class="bad">Retira más que su saldo a favor (${fUsd(p.balance)}): le va a quedar saldo en contra.</span>`); }
+      if (kind === "pago_proveedor" && picked().length && usd != null) {
+        const s = r2(pickedSum());
+        parts.push(usd > s + 0.005 ? "cubre las reservas tildadas y " + fUsd(usd - s) + " quedan a cuenta" : usd < s - 0.005 ? "alcanza para " + fUsd(usd) + " de los " + fUsd(s) + " tildados: se imputa en orden" : "cubre " + (picked().length === 1 ? "la reserva tildada" : "las " + picked().length + " reservas tildadas") + " ✓");
+      } else if ((kind === "pago_proveedor" || kind === "pago_chofer") && usd == null) {
+        const x = kind === "pago_proveedor" ? D.provs.find(y => y.id === f.provider_id.value) : D.drvs.find(y => y.id === f.driver_id.value);
+        if (x && x.falta > 0.005) parts.push(`Se le debe ${fUsd(x.falta)}. <button type="button" class="linkbtn" id="fmFill" data-usd="${x.falta}">Completar ese monto</button>`);
+      }
+      eq.innerHTML = parts.join(" · "); eq.classList.toggle("hidden", !parts.length);
+      const fill = $("#fmFill"); if (fill) fill.addEventListener("click", () => {
+        const t = kind === "cobro" ? D.trips.find(x => x.client_id === f.client_id.value) : null, v = t ? t.falta : Number(fill.dataset.usd), k = cur === "USD" ? 1 : numMoney(f.fx.value);
+        if (!(k > 0)) return toast("Primero poné la cotización.", "bad");
+        f.amount.value = String(r2(v * k)).replace(".", ","); amtTouched = true; upd();
+      });
+    };
+    f.addEventListener("input", e => { if (e.target.name === "fx") fxTouched = true; if (e.target.name === "amount") amtTouched = !!f.amount.value.trim(); if (e.target.name !== "it") upd(); });
+    f.addEventListener("change", upd); upd();
+    $("#mCancel").addEventListener("click", closeModal);
+    f.addEventListener("submit", async e => {
+      e.preventDefault();
+      const ac = accs.find(a => a.id === f.account_id.value), amt = numMoney(f.amount.value), fx = ac.currency === "USD" ? 1 : numMoney(f.fx.value);
+      if (!(amt > 0)) return toast("El monto tiene que ser mayor a 0.", "bad");
+      if (!(fx > 0)) return toast("Poné la cotización del día.", "bad");
+      const btn = $("button[type=submit]", f); btn.disabled = true;
+      try {
+        await assertCanSave();
+        const p = { kind, day: f.day.value, account_id: ac.id, amount: amt, fx, note: f.note.value.trim() || null };
+        ["client_id", "provider_id", "driver_id", "partner", "category", "dir"].forEach(k => { if (f.elements[k]) p[k] = f.elements[k].value; });
+        if (kind === "pago_proveedor") p.items = picked().map(x => { const i = x.value.indexOf("|"); return { client_id: x.value.slice(0, i), key: x.value.slice(i + 1) }; });
+        if (photo.mode === "new" && photo.blob) p.photo_path = await db.finUpload(photo.blob);
+        await db.rpcOk("fin_add_move", { p });
+        closeModal(); toast("Guardado: " + T[0].toLowerCase() + " de " + fUsd(amt / fx) + ".", "ok"); renderFin();
+      } catch (err) { toast(explainError(err), "bad"); btn.disabled = false; }
+    });
+  }
+
+  function finPaseModal() {
+    const D = state.fin.D, today = miamiToday(), accs = D.acc.filter(a => a.active);
+    if (accs.length < 2) return toast("Hacen falta al menos dos cuentas.", "bad");
+    const opts = sel => accs.map((a, i) => `<option value="${a.id}" ${i === sel ? "selected" : ""}>${esc(a.name)} — tiene ${esc(fCur(a.balance, a.currency))}</option>`).join("");
+    openModal(`<h3>Transferencia entre cuentas</h3><p>Por ejemplo, cambiar reales por USDT o depositar efectivo. No es ganancia ni gasto: el dinero solo cambia de cuenta.</p><form id="fpForm">
+      <div class="grid2"><div class="field"><label>Sale de</label><select name="a">${opts(0)}</select></div><div class="field"><label>Entra en</label><select name="b">${opts(1)}</select></div></div>
+      <div class="grid2"><div class="field"><label id="fpAL">Cuánto salió</label><input name="amount" inputmode="decimal" required autocomplete="off"></div><div class="field" id="fpBBox"><label id="fpBL">Cuánto llegó</label><input name="amount_to" inputmode="decimal" autocomplete="off"></div></div>
+      <div class="fn-eq hidden" id="fpEq"></div>
+      <div class="grid2"><div class="field"><label>Fecha</label><input type="date" name="day" value="${today}" max="${addDays(today, 1)}" required></div><div class="field"><label>Nota (opcional)</label><input name="note" maxlength="300"></div></div>
+      <div class="acts"><button type="button" class="btn" id="mCancel">Cancelar</button><button class="btn primary" type="submit">Guardar transferencia</button></div></form>`);
+    const f = $("#fpForm"), acc = id => accs.find(a => a.id === id);
+    const upd = () => {
+      const a = acc(f.a.value), b = acc(f.b.value), same = a.currency === b.currency, eq = $("#fpEq");
+      $("#fpAL").textContent = "Cuánto salió (" + FIN_CUR[a.currency] + ")"; $("#fpBL").textContent = "Cuánto llegó (" + FIN_CUR[b.currency] + ")";
+      $("#fpBBox").classList.toggle("hidden", same);
+      const x = numMoney(f.amount.value), y = numMoney(f.amount_to.value);
+      const txt = a.id === b.id ? `<span class="bad">Elegí dos cuentas distintas.</span>` : !same && x > 0 && y > 0 ? "Cambio: 1 " + FIN_CUR[x >= y ? b.currency : a.currency] + " = " + nf(x >= y ? x / y : y / x) + " " + FIN_CUR[x >= y ? a.currency : b.currency] : "";
+      eq.innerHTML = txt; eq.classList.toggle("hidden", !txt);
+    };
+    f.addEventListener("input", upd); f.addEventListener("change", upd); upd();
+    $("#mCancel").addEventListener("click", closeModal);
+    f.addEventListener("submit", async e => {
+      e.preventDefault();
+      const a = acc(f.a.value), b = acc(f.b.value), x = numMoney(f.amount.value), y = a.currency === b.currency ? x : numMoney(f.amount_to.value);
+      if (a.id === b.id) return toast("Elegí dos cuentas distintas.", "bad");
+      if (!(x > 0) || !(y > 0)) return toast("Poné cuánto salió y cuánto llegó.", "bad");
+      const btn = $("button[type=submit]", f); btn.disabled = true;
+      try { await db.rpcOk("fin_add_move", { p: { kind: "pase", day: f.day.value, account_id: a.id, account_to: b.id, amount: x, amount_to: y, note: f.note.value.trim() || null } }); closeModal(); toast("Transferencia guardada.", "ok"); renderFin(); }
+      catch (err) { toast(explainError(err), "bad"); btn.disabled = false; }
+    });
+  }
+
+  function finAccountsModal() {
+    const D = state.fin.D;
+    openModal(`<h3>Cuentas</h3><p>Dónde está el dinero: bancos, billeteras, efectivo. Las cuentas no se borran: se desactivan.</p>
+      <div id="faList">${D.acc.map(a => `<div class="fn-li"><div class="ic">${esc(FIN_CUR[a.currency] === "USDT" ? "₮" : FIN_CUR[a.currency])}</div><div class="tx"><b>${esc(a.name)}</b><small>${esc(cap1(FIN_CUR_NAME[a.currency]))} · saldo ${esc(fCur(a.balance, a.currency))}${a.active ? "" : " · inactiva"}</small></div>
+        <div class="bt"><button class="btn sm" data-a="ren" data-id="${a.id}">Renombrar</button><button class="btn sm ghost ${a.active ? "danger" : ""}" data-a="act" data-id="${a.id}">${a.active ? "Desactivar" : "Activar"}</button></div></div>`).join("") || `<div class="empty">Todavía no hay cuentas.</div>`}</div>
+      <form id="faForm" style="margin-top:14px"><div class="grid2"><div class="field"><label>Cuenta nueva</label><input name="name" maxlength="60" required placeholder="Ej.: Wise, Mercado Pago…"></div>
+        <div class="field"><label>Moneda</label><select name="currency">${Object.keys(FIN_CUR).map(k => `<option value="${k}">${esc(cap1(FIN_CUR_NAME[k]))} (${esc(FIN_CUR[k])})</option>`).join("")}</select></div></div>
+        <div class="acts"><button type="button" class="btn" id="mCancel">Cerrar</button><button class="btn primary" type="submit">Agregar cuenta</button></div></form>`);
+    const back = () => { if (state.view === "fin") finAccountsModal(); };
+    const done = async (fn, msg) => { try { await fn(); toast(msg, "ok"); } catch (err) { toast(err.conflict ? "Otra persona cambió esa cuenta recién. Probá de nuevo." : explainError(err), "bad"); } await renderFin(); back(); };
+    $("#mCancel").addEventListener("click", closeModal);
+    $("#faList").addEventListener("click", async e => {
+      const b = e.target.closest("button[data-a]"); if (!b) return; const a = D.S.accounts.find(x => x.id === b.dataset.id); if (!a) return;
+      if (b.dataset.a === "ren") {
+        const n = await askModal({ title: "Renombrar cuenta", input: "Nombre de la cuenta", value: a.name, ok: "Guardar" });
+        if (!n || n === a.name) return back();
+        return done(() => db.saveRow("fin_accounts", a, { name: n.slice(0, 60) }), "Cuenta renombrada.");
+      }
+      if (a.active && Math.abs(Number(a.balance)) > 0.005) {
+        const ok = await askModal({ title: "Desactivar una cuenta con saldo", text: "“" + a.name + "” todavía tiene " + fCur(a.balance, a.currency) + ". Si se desactiva sigue figurando en el total hasta quedar en cero, pero no se le pueden registrar movimientos nuevos.", ok: "Desactivar", cancel: "Volver", danger: true });
+        if (!ok) return back();
+      }
+      done(() => db.saveRow("fin_accounts", a, { active: !a.active }), a.active ? "Cuenta desactivada." : "Cuenta activada.");
+    });
+    $("#faForm").addEventListener("submit", e => {
+      e.preventDefault(); const f = e.target, name = f.elements.name.value.trim(); if (!name) return;
+      done(() => db.saveRow("fin_accounts", null, { name, currency: f.currency.value, sort: D.acc.reduce((m, a) => Math.max(m, a.sort || 0), 0) + 1 }), "Cuenta agregada.");
+    });
+  }
+
+  function finRatesModal() {
+    const D = state.fin.D, curs = ["BRL", "ARS", "USDT"];
+    openModal(`<h3>Cotizaciones de hoy</h3><p>Se usan para mostrar en dólares los saldos que están en otra moneda. Cada vez que se registra un cobro o una transferencia, la cotización usada queda guardada acá automáticamente.</p><form id="frForm">
+      ${curs.map(k => `<div class="field"><label>1 US$ = … ${esc(FIN_CUR_NAME[k])} (${esc(FIN_CUR[k])})</label><input name="${k}" inputmode="decimal" value="${D.rate(k) ? esc(String(D.rate(k)).replace(".", ",")) : ""}"></div>`).join("")}
+      <div class="acts"><button type="button" class="btn" id="mCancel">Cancelar</button><button class="btn primary" type="submit">Guardar</button></div></form>`);
+    $("#mCancel").addEventListener("click", closeModal);
+    $("#frForm").addEventListener("submit", async e => {
+      e.preventDefault(); const f = e.target, out = {};
+      for (const k of curs) { const v = numMoney(f[k].value); if (!(v > 0)) return toast("Poné la cotización de " + FIN_CUR_NAME[k] + ".", "bad"); out[k] = v; }
+      try { await db.setSetting("fin_rates", JSON.stringify(out)); closeModal(); toast("Cotizaciones guardadas.", "ok"); renderFin(); } catch (err) { toast(explainError(err), "bad"); }
+    });
+  }
+
+  function finPartnersModal() {
+    const D = state.fin.D, P = D.partners;
+    openModal(`<h3>Socios y porcentajes</h3><p>Cómo se parte la ganancia de cada mes. Lo que no va a los socios queda en la cuenta común de la empresa. Un cambio de porcentajes vale para los meses que se cierren de ahora en adelante.</p><form id="fsForm">
+      ${P.map((p, i) => `<div class="grid2"><div class="field"><label>Socio ${i + 1}</label><input name="n${i}" maxlength="40" required value="${esc(p.name)}"></div><div class="field"><label>Le toca (%)</label><input name="p${i}" inputmode="decimal" required value="${esc(String(p.pct).replace(".", ","))}"></div></div>`).join("")}
+      <div class="fn-eq" id="fsEq"></div>
+      <div class="acts"><button type="button" class="btn" id="mCancel">Cancelar</button><button class="btn primary" type="submit">Guardar</button></div></form>`);
+    const f = $("#fsForm"), vals = () => [numOrNull(f.p0.value), numOrNull(f.p1.value)];
+    const upd = () => { const [a, b] = vals(), ok = a >= 0 && b >= 0 && a + b <= 100; $("#fsEq").innerHTML = ok ? "Empresa (cuenta común): <b>" + nf(100 - a - b) + "%</b>" : `<span class="bad">Los dos porcentajes juntos no pueden pasar de 100.</span>`; return ok; };
+    f.addEventListener("input", upd); upd();
+    $("#mCancel").addEventListener("click", closeModal);
+    f.addEventListener("submit", async e => {
+      e.preventDefault(); if (!upd()) return; const [a, b] = vals();
+      try {
+        await db.setSetting("fin_partners", JSON.stringify([f.n0.value.trim(), f.n1.value.trim()]));
+        await db.setSetting("fin_split", JSON.stringify([a, b]));
+        closeModal(); toast("Socios guardados.", "ok"); renderFin();
+      } catch (err) { toast(explainError(err), "bad"); }
+    });
+  }
+
+  async function finTripModal(clientId) {
+    const F = state.fin, D = F.D, t = D.trips.find(x => x.client_id === String(clientId)), ed = D.S.can_edit;
+    openModal(`<div class="empty">Cargando el detalle…</div>`); $("#modal .box").classList.add("wide");
+    let d; try { d = await db.rpcRead("fin_trip_detail", { p_client: String(clientId) }); } catch (err) { closeModal(); return toast(explainError(err), "bad"); }
+    if (!$("#modal")) return;
+    const cob = F.moves.filter(m => (m.kind === "cobro" || m.kind === "devolucion") && m.client_id === String(clientId));
+    const sum = (l, f) => l.reduce((s, x) => s + (Number(f(x)) || 0), 0);
+    const items = d.items || [], jobs = d.jobs || [], exps = d.expenses || [], adj = Number(d.adjustment) || 0;
+    const vendido = sum(items, x => x.public) + adj, cProv = sum(items, x => x.cost), cDrv = sum(jobs, x => x.pay), cExp = sum(exps, x => x.amount);
+    F.tripItems = items.filter(x => x.key).map(x => ({ client_id: String(clientId), number: finClientNum(clientId), client: finClientName(clientId), key: x.key, day: x.day, name: x.name, cost: x.cost == null ? null : Number(x.cost), cost_cat: x.cost_cat == null ? null : Number(x.cost_cat), note: x.note, paid: Number(x.paid) || 0 }));
+    const svc = x => { const left = x.cost == null ? 0 : r2(Number(x.cost) - Number(x.paid));
+      return `${esc(x.provider || "sin proveedor")} · ${x.cost == null ? `<span class="warnc">sin costo cargado</span>` : "costo " + fUsd(x.cost) + (x.note ? " (catálogo " + (x.cost_cat == null ? "sin cargar" : fUsd(x.cost_cat)) + " · “" + esc(x.note) + "”)" : "") + " · " + (left <= 0.005 ? "pagado ✓" : Number(x.paid) > 0.005 ? "falta pagar " + fUsd(left) : "pendiente de pago")}`; };
+    $("#modal .box").innerHTML = `<h3>${esc(finClientName(clientId))} · Nº ${esc(finClientNum(clientId))}</h3><p>${t && t.start ? "Viaje del " + esc(fmtDate(t.start)) + " al " + esc(fmtDate(t.end)) + ". " : ""}Detalle de cada importe.</p>
+      <div class="fn-sec">Vendido al cliente <b>${fUsd(vendido)}</b></div>
+      ${items.map(x => `<div class="fn-li"><div class="ic">${fIcon(x.kind === "transfer" ? "traslado" : "servicio")}</div><div class="tx"><b>${esc(dShort(x.day))} · ${esc(x.name || "")}</b><small>${x.kind === "transfer" ? "traslado" : svc(x)}</small></div><div class="am">${fUsd(x.public)}</div>
+        <div class="bt">${ed && x.key ? `<button class="btn sm" data-act="cost" data-client="${esc(String(clientId))}" data-key="${esc(x.key)}">Costo real</button>` : ""}</div></div>`).join("") || `<div class="empty" style="padding:12px">Sin servicios.</div>`}
+      ${adj ? `<div class="fn-li"><div class="ic">±</div><div class="tx"><b>Ajuste del itinerario</b></div><div class="am">${fUsd(adj)}</div></div>` : ""}
+      <div class="fn-sec">Costos <b>${fUsd(cProv + cDrv + cExp)}</b></div>
+      ${finLine("Proveedores", fUsd(cProv))}
+      ${jobs.map(j => `<div class="fn-li"><div class="ic">${fIcon("traslado")}</div><div class="tx"><b>${esc(dShort(j.day))} ${esc(j.time || "")} · ${esc(j.name || "")}</b><small>${esc(j.driver || "sin chofer")} · ${esc(JOB_ST[j.status] || j.status)}</small></div><div class="am">${j.pay == null ? `<span class="warnc">sin pago</span>` : fUsd(j.pay)}</div></div>`).join("")}
+      ${exps.map(x => `<div class="fn-li"><div class="ic">${fIcon("gasto")}</div><div class="tx"><b>${esc(dShort(x.day))} · ${esc((EXP_CAT[x.category] || x.category).replace(/^\S+\s/, ""))}</b><small>pagó ${x.paid_by === "jeito" ? "Jeito" : "el chofer"}${x.description ? " · " + esc(x.description) : ""}</small></div><div class="am">${fUsd(x.amount)}</div></div>`).join("")}
+      ${finLine("<b>Ganancia del viaje</b>", `<span class="${vendido - cProv - cDrv - cExp >= 0 ? "ok" : "bad"}">${fUsd(vendido - cProv - cDrv - cExp)}</span>`, "l")}
+      <div class="fn-sec">Cobrado al cliente <b>${fUsd(sum(cob.filter(m => !m.voided), m => m.usd * m.dir))}</b></div>
+      ${cob.map(m => finMoveHTML(m, { short: true, noVoid: true })).join("") || `<div class="empty" style="padding:12px">Todavía no pagó nada.</div>`}
+      <div class="acts"><button type="button" class="btn primary" id="mCancel">Cerrar</button></div>`;
+    $("#mCancel").addEventListener("click", closeModal);
+    $("#modal .box").addEventListener("click", async e => {
+      const b = e.target.closest("[data-act]"); if (!b) return;
+      if (b.dataset.act === "cost") return finCostModal(b.dataset.client, b.dataset.key);
+      if (b.dataset.act === "photo") { try { window.open(await db.finPhotoUrl(b.dataset.path), "_blank", "noopener"); } catch (err) { toast(explainError(err), "bad"); } }
+    });
+  }
+  // costo real de un servicio, cuando el proveedor cobra distinto al catálogo
+  function finCostModal(clientId, key) {
+    const F = state.fin, i = F.D.items.find(x => x.client_id === String(clientId) && x.key === key) || (F.tripItems || []).find(x => x.client_id === String(clientId) && x.key === key); if (!i) return;
+    openModal(`<h3>Costo real del servicio</h3><p>${esc(dShort(i.day))} · ${esc(i.name || "")} · Nº ${esc(i.number)} ${esc(i.client || "")}. Para cuando el proveedor cobra distinto al catálogo. Queda en el historial con el motivo.</p>
+      <form id="fcForm">${finLine("Costo según el catálogo", i.cost_cat == null ? "sin cargar" : fUsd(i.cost_cat))}${i.paid > 0.005 ? finLine("Ya pagado", fUsd(i.paid)) : ""}<div style="height:12px"></div>
+      <div class="grid2"><div class="field"><label>Costo real (US$)</label><input name="cost" inputmode="decimal" required autocomplete="off" value="${i.cost == null ? "" : esc(String(i.cost).replace(".", ","))}"></div>
+        <div class="field"><label>Motivo</label><input name="note" maxlength="300" required placeholder="Ej.: descuento, cambio de tarifa" value="${esc(i.note || "")}"></div></div>
+      <div class="acts">${i.note ? `<button type="button" class="btn ghost danger" id="fcBack">Volver al costo del catálogo</button>` : ""}<button type="button" class="btn" id="mCancel">Cancelar</button><button class="btn primary" type="submit">Guardar</button></div></form>`);
+    const f = $("#fcForm"), send = async (cost, note, msg) => { try { await db.rpcOk("fin_set_cost", { p_client: String(clientId), p_key: key, p_cost: cost, p_note: note }); closeModal(); toast(msg, "ok"); renderFin(); } catch (err) { toast(explainError(err), "bad"); } };
+    $("#mCancel").addEventListener("click", closeModal);
+    if ($("#fcBack")) $("#fcBack").addEventListener("click", () => send(null, null, "Volvió al costo del catálogo."));
+    f.addEventListener("submit", e => { e.preventDefault(); const v = numMoney(f.cost.value); if (!(v >= 0)) return toast("Poné el costo real.", "bad"); send(v, f.note.value.trim(), "Costo real guardado: " + fUsd(v) + "."); });
+  }
+
+  /* ==========================================================================
      6b. ADMINISTRACIÓN
      ========================================================================== */
   const PERMS = [
     ["Acta de clientes", "y", "y", "y", "r"], ["Itinerarios", "y", "y", "y", "r"], ["Banco de reservas", "y", "y", "y", "r"],
-    ["Proveedores y servicios", "y", "n", "y", "r"], ["Logística", "y", "n", "y", "r"], ["Choferes y flota", "y", "n", "y", "r"], ["Financiero", "y", "n", "n", "y"],
-    ["Cobranzas", "y", "n", "n", "n"], ["Estadísticas", "y", "r", "n", "n"], ["Administración", "y", "n", "n", "n"]
+    ["Proveedores y servicios", "y", "n", "y", "r"], ["Logística", "y", "n", "y", "r"], ["Choferes y flota", "y", "n", "y", "r"],
+    ["Finanzas (cobros, pagos, reparto)", "y", "n", "n", "r"], ["Estadísticas", "y", "r", "n", "n"], ["Administración", "y", "n", "n", "n"]
   ];
   async function renderAdmin() {
     if (!can("admin")) { $("#content").innerHTML = `<div class="placeholder"><b>Solo dirección</b></div>`; return; }
@@ -2866,6 +3610,7 @@
       }
       await db.loadBase();
       if (can("verClientes")) await db.loadClients();
+      if (can("editarFinanzas")) { try { const r = await state.supabase.from("fin_close_requests").select("id, requested_by").eq("status", "pendiente"); state.finPending = (r.data || []).some(x => x.requested_by !== state.me.id); } catch (e) { } }
       if (!can("verClientes")) state.view = can("admin") ? "admin" : "perfil";
       render();
       setSync("ok", "Conectado");
