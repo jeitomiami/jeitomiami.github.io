@@ -17,7 +17,7 @@
   /* ==========================================================================
      1. CONSTANTES Y ESTADO
      ========================================================================== */
-  const APP_VERSION = "1.11.0";
+  const APP_VERSION = "1.13.0";
 
   // Seguridad de la sesión
   const PASSWORD_MIN = 8;                       // largo mínimo de contraseña
@@ -211,8 +211,49 @@
     if (error || !data) return true;            // si no se puede leer, no bloquea (se avisa en el guardado si falla)
     state.remoteVersion = data.value;
     const stale = cmpVersion(data.value, APP_VERSION) > 0;
-    if (stale !== state.codeStale) { state.codeStale = stale; renderBanner(); }
+    if (stale !== state.codeStale) { state.codeStale = stale; renderBanner(); renderUpdateBar(); }
     return !stale;
+  }
+  // ¿Ya se subió un app.js más nuevo a la página? (se mira el index.html publicado, sin caché)
+  async function checkNewCode() {
+    if (!/^https?:/.test(location.protocol)) return;
+    try {
+      const r = await fetch(location.pathname + "?_chk=" + Date.now(), { cache: "no-store" });
+      if (!r.ok) return;
+      const m = (await r.text()).match(/app\.js\?v=(\d+\.\d+\.\d+)/);
+      if (m && cmpVersion(m[1], APP_VERSION) > 0 && m[1] !== state.newCode) { state.newCode = m[1]; renderUpdateBar(); }
+    } catch (e) { }
+  }
+  function hasUnsaved() { return !!((state.itin && state.itin.dirty) || (state.prov && state.prov.dirty)); }
+  // recarga trayendo los archivos nuevos (cambia la dirección para que el navegador no use la copia vieja)
+  function hardReload() {
+    const v = state.newCode || state.remoteVersion || String(Date.now());
+    const q = new URLSearchParams(location.search); q.set("_v", v);
+    location.replace(location.pathname + "?" + q.toString() + location.hash);
+  }
+  function renderUpdateBar() {
+    const nv = [state.newCode, state.codeStale ? state.remoteVersion : null].filter(Boolean).sort((a, b) => cmpVersion(b, a))[0];
+    let w = $("#updBar");
+    if (!nv || (!state.codeStale && state.updSnooze && Date.now() < state.updSnooze)) { if (w) w.remove(); return; }
+    if (!w) { w = document.createElement("div"); w.id = "updBar"; w.className = "upd-bar"; w.setAttribute("role", "alert"); document.body.appendChild(w); }
+    w.innerHTML = `<div class="upd-ic" aria-hidden="true">↻</div>
+      <div class="upd-tx"><b>Hay una versión nueva del sistema (${esc(nv)})</b>
+        <span>${state.codeStale ? "Hasta que actualices, esta pestaña <b>no puede guardar</b>." : "Actualizá para ver las mejoras."}${hasUnsaved() ? " Primero guardá lo que estás cargando." : ""}</span></div>
+      <div class="upd-acts">${state.codeStale ? "" : `<button type="button" class="btn sm ghost" data-upd="later">Más tarde</button>`}<button type="button" class="btn sm primary" data-upd="now">Actualizar</button></div>`;
+    w.onclick = e => {
+      const b = e.target.closest("[data-upd]"); if (!b) return;
+      if (b.dataset.upd === "later") { state.updSnooze = Date.now() + 15 * 60000; w.remove(); return; }
+      if (hasUnsaved() && !confirm("Tenés cambios sin guardar. Si actualizás ahora se pierden. ¿Actualizar igual?")) return;
+      hardReload();
+    };
+  }
+  function startUpdateWatch() {
+    if (state.updWired) return; state.updWired = true;
+    // al volver a la pestaña se limpia la dirección y se revisa si hay versión nueva
+    if (new URLSearchParams(location.search).has("_v")) { const q = new URLSearchParams(location.search); q.delete("_v"); history.replaceState(null, "", location.pathname + (q.toString() ? "?" + q : "") + location.hash); }
+    document.addEventListener("visibilitychange", () => { if (!document.hidden) { checkNewCode(); if (state.me) checkVersion(); } });
+    setInterval(() => { if (!document.hidden) checkNewCode(); }, 3 * 60000);
+    setTimeout(checkNewCode, 5000);
   }
   async function assertCanSave() {
     if (!(await checkVersion())) {
@@ -459,9 +500,7 @@
       el.innerHTML = `<div class="banner">🔒 Tu contraseña tiene menos de ${PASSWORD_MIN} caracteres. Por seguridad, cambiala por una más larga. <button class="btn sm primary" data-view="perfil">Cambiarla ahora</button></div>`;
       return;
     }
-    if (state.codeStale) {
-      el.innerHTML = `<div class="banner">⚠️ Hay una versión más nueva del sistema (${esc(state.remoteVersion)}). Esta pestaña tiene la ${APP_VERSION} y <b>&nbsp;no va a poder guardar&nbsp;</b> hasta que actualices. <button class="btn sm primary" onclick="location.reload(true)">Actualizar ahora</button></div>`;
-    } else el.innerHTML = "";
+    el.innerHTML = "";      // la versión nueva se avisa con el cartel flotante (renderUpdateBar)
   }
   async function renderView() {
     const c = $("#content"); if (!c) return;
@@ -844,7 +883,7 @@
                 svc: ["Servicios", "Cada servicio con su proveedor y los valores del mes: público (lo que paga el pasajero) y agencia (lo que paga Jeito).", "servicio"],
                 trf: ["Traslados", "Los hacen nuestros choferes. Precio por traslado según cuántos pasajeros van, por mes. En el itinerario se puede cambiar a mano.", "traslado"] }[P.tab];
     c.innerHTML = `
-      <div class="subtabs" id="pvTabs"><button data-t="prov" class="${isProv ? "on" : ""}">Proveedores <span>${state.cat.providers.filter(x => x.active).length}</span></button><button data-t="svc" class="${P.tab === "svc" ? "on" : ""}">Servicios <span>${nOffers}</span></button><button data-t="trf" class="${isTrf ? "on" : ""}">Traslados <span>${state.cat.transfers.filter(x => x.active).length}</span></button></div>
+      <div class="subtabs" id="pvTabs"><button data-t="prov" class="${isProv ? "on" : ""}">Proveedores <span>${state.cat.providers.filter(x => x.active).length}</span></button><button data-t="svc" class="${P.tab === "svc" ? "on" : ""}">Servicios <span>${nOffers}</span></button><button data-t="trf" class="${isTrf ? "on" : ""}">Traslados <span>${state.cat.transfers.filter(x => x.active && !x.service_id).length}</span></button></div>
       <div class="pv-head"><div><h3>${H[0]}</h3><small>${H[1]}${isTrf ? ` · Tramos: <b>${esc(tiersActive().map(tierLabel).join(" · ") || "sin cargar")}</b>` : ""}</small></div>
         <div class="pv-head-btns">${ed && isTrf ? `<button class="btn" id="pvTiers">Tramos de pasajeros</button>` : ""}${ed ? `<button class="btn gold" id="pvNew">+ Nuevo ${H[2]}</button>` : ""}</div></div>
       <div id="pvDetail"></div>
@@ -1054,17 +1093,19 @@
           <div class="field"><label>Bebés sin cargo hasta</label><div class="suffix"><input name="infant_age_max" type="number" min="0" max="16" value="${esc(v.id ? (v.infant_age_max == null ? "" : v.infant_age_max) : 2)}" placeholder="—" ${dis}><span>años</span></div></div>
           <div class="field" style="grid-column:span 2"><span class="help" style="margin-top:22px">Mayores de esa edad pagan como adulto. Si dejás “bebés” vacío, los bebés pagan como menor.</span></div>
         </div>
-        <div class="vals lg-svc"><label class="toggle"><input type="checkbox" name="jeito_drives" ${v.jeito_drives ? "checked" : ""} ${dis}> <b>Lo lleva un chofer de Jeito</b> <span class="muted">· pasa a Logística para asignarle chofer</span></label>
-          ${can("verCostos") ? (() => {
-            const tiers = tiersActive(), base = (v.id && rateFor({ service_id: v.id })) || {};
-            const cell = (t, f, attr) => { const r = v.id ? rateFor({ service_id: v.id, tier_id: t.id }) : null; const x = r ? r[f] : base[f]; return `<div class="field"><label>${esc(tierLabel(t))}</label><input inputmode="decimal" ${attr}="${t.id}" value="${val(x)}" ${dis}></div>`; };
-            return `<div id="sfDrive" ${v.jeito_drives ? "" : "hidden"}>
-            ${tiers.length ? `<p class="help" style="margin:10px 0 0">Según cuántos van se usa un vehículo u otro (por ejemplo: hasta 4, auto; 5 o más, van). Los tramos se cambian en <b>Traslados → Tramos de pasajeros</b>.</p>
-            <div class="vals-h" style="margin-top:12px"><b>Pago al chofer</b> <span class="muted">· US$ por hacer este paseo (se completa solo en Logística, se puede cambiar)</span></div>
-            <div class="tiers-grid">${tiers.map(t => cell(t, "amount", "data-dpay")).join("")}</div>
-            <div class="vals-h" style="margin-top:12px"><b>Alquiler del auto</b> <span class="muted">· se suma solo si en Logística se le asigna un vehículo <b>alquilado</b></span></div>
-            <div class="tiers-grid">${tiers.map(t => cell(t, "rent_amount", "data-rent")).join("")}</div>` : `<div class="muted" style="margin-top:10px">No hay tramos de pasajeros. Cargalos en Traslados → “Tramos de pasajeros”.</div>`}</div>`;
-          })() : ""}</div>
+        ${(() => {
+          const tiers = tiersActive(), lt = v.id ? svcTransfer(v.id) : null, on = !!(lt && lt.active) || !!v.jeito_drives, costs = can("verCostos");
+          const rate = (t, f) => { const r = lt ? rateFor({ transfer_id: lt.id, tier_id: t.id }) : null; if (r && r[f] != null) return r[f]; const o = v.id ? (rateFor({ service_id: v.id, tier_id: t.id }) || rateFor({ service_id: v.id })) : null; return o ? o[f] : null; };
+          const cell = (t, x, attr) => `<td class="v"><input inputmode="decimal" ${attr}="${t.id}" value="${val(x)}" ${dis} aria-label="${esc(tierLabel(t))}"></td>`;
+          const row = (lbl, sub, attr, get, cls) => `<tr class="${cls || ""}"><td>${lbl}${sub ? `<small>${sub}</small>` : ""}</td>${tiers.map(t => cell(t, get(t), attr)).join("")}</tr>`;
+          return `<div class="vals lg-svc sv-veh"><label class="toggle"><input type="checkbox" name="with_vehicle" ${on ? "checked" : ""} ${dis}> <b>Incluye auto o van de Jeito</b> <span class="muted">· al armar el itinerario se suma el vehículo según cuántos van, y pasa a Logística</span></label>
+            <div id="sfDrive" ${on ? "" : "hidden"}>${tiers.length ? `<div class="tablewrap"><table class="sv-vt"><thead><tr><th></th>${tiers.map((t, k) => `<th>${k === 0 && tiers.length > 1 ? "Auto" : k === tiers.length - 1 && tiers.length > 1 ? "Van" : "Vehículo"}<small>${t.pax_from} a ${t.pax_to}</small></th>`).join("")}</tr></thead><tbody>
+              ${row("Precio del vehículo al cliente", "US$ · valores de " + esc(periodLabel(P.month)), "data-vprice", t => { const pp = lt ? trfPrice(lt.id, t.id, P.month) : null; return pp && pp.price; }, "pub")}
+              ${costs ? row("Alquiler", "a la rentadora (empresa de Lautaro)", "data-rent", t => rate(t, "rent_amount")) + row("Chofer", "pago por hacer la experiencia", "data-dpay", t => rate(t, "amount")) + row("Combustible estimado", "si se carga la nafta real, se usa la real", "data-fuel", t => rate(t, "fuel_amount")) : ""}
+            </tbody></table></div>
+            <p class="help" style="margin:8px 0 0">Los tramos (cuántos van en auto y cuántos en van) se cambian en <b>Traslados → Tramos de pasajeros</b>.${costs ? " El costo de venta (por experiencia) se carga en cada vendedor, en Administración." : ""}</p>
+            ${costs ? `<div class="sv-ex" id="sfEx"></div>` : ""}` : `<div class="muted" style="margin-top:10px">No hay tramos de pasajeros. Cargalos en Traslados → “Tramos de pasajeros”.</div>`}</div></div>`;
+        })()}
         <div class="vals"><div class="vals-h"><b>Valores de ${esc(periodLabel(P.month))}</b> <span class="muted">· USD por persona</span>${o ? ` <button type="button" class="linkbtn" id="sfMonths">ver / cargar otros meses</button>` : ""}</div>
           <div class="grid4">
             <div class="field"><label>Público adulto</label><input name="pa" inputmode="decimal" value="${val(pr.public_adult)}" ${dis}></div>
@@ -1088,7 +1129,9 @@
         <div class="acts">${ed && o ? `<button type="button" class="btn ghost ${o.active ? "danger" : ""}" id="offToggle2">${o.active ? "Ya no lo ofrece" : "Lo vuelve a ofrecer"}</button>` : ""}<span class="grow"></span><button type="button" class="btn" id="sfCancel">${ed ? "Cancelar" : "Cerrar"}</button>${ed ? `<button class="btn primary" type="submit">${isNew ? "Crear servicio" : "Guardar"}</button>` : ""}</div>
       </form><div id="sfHistBox"></div></div>`;
     const form = $("#svcForm"); wireDirty(form);
-    if ($("#sfDrive")) form.jeito_drives.addEventListener("change", () => { $("#sfDrive").hidden = !form.jeito_drives.checked; });
+    if (form.with_vehicle) form.with_vehicle.addEventListener("change", () => { $("#sfDrive").hidden = !form.with_vehicle.checked; drawSvcExample(form); });
+    if ($("#sfEx")) { form.addEventListener("input", () => drawSvcExample(form)); drawSvcExample(form);
+      if (state.comRates === undefined && can("admin")) db.rpcRead("fin_commission_rates", {}).then(r => { state.comRates = {}; (r || []).forEach(x => { state.comRates[x.user_id] = Number(x.amount); }); drawSvcExample(form); }).catch(() => { state.comRates = null; }); }
     if ($("#sfTimeAdd")) {
       $("#sfTimeAdd").addEventListener("click", () => { if ($$("[data-time]", form).length >= 8) return toast("Hasta 8 horarios por servicio.", "bad"); $("#sfTimeAdd").insertAdjacentHTML("beforebegin", timeRow("", "")); const all = $$("[data-time]", form); all[all.length - 1].focus(); });
       $("#sfTimes").addEventListener("click", e => { if (!e.target.closest("[data-tmdel]")) return; const rows = $$(".tm", $("#sfTimes")); if (rows.length > 1) e.target.closest(".tm").remove(); else $("[data-time]", rows[0]).value = ""; form.dispatchEvent(new Event("input", { bubbles: true })); });
@@ -1127,9 +1170,10 @@
       if (iAge != null && !(iAge >= 0 && iAge < mAge)) { toast("La edad de bebé tiene que ser menor que la de menor.", "bad"); f.infant_age_max.focus(); return; }
       const svcFields = { minor_age_max: mAge, infant_age_max: iAge, name_es: f.name_es.value.trim(), name_pt: t("name_pt"), name_en: t("name_en"), service_type_id: f.service_type_id.value || null, zone_id: f.zone_id.value || null, default_time: times[0] || null, time_options: times.length > 1 ? times : null, duration: t("duration"), desc_es: t("desc_es"), desc_pt: t("desc_pt"), desc_en: t("desc_en"), notes: t("notes") };
       const allYear = f.all_year && f.all_year.checked;
-      const jd = !!f.jeito_drives.checked, dpay = {}, rent = {};
-      for (const inp of $$("[data-dpay]", f)) { const n = numOrNull(inp.value); if (Number.isNaN(n)) { toast("El pago al chofer tiene que ser un número.", "bad"); inp.focus(); return; } dpay[inp.dataset.dpay] = n; }
-      for (const inp of $$("[data-rent]", f)) { const n = numOrNull(inp.value); if (Number.isNaN(n)) { toast("El alquiler del auto tiene que ser un número.", "bad"); inp.focus(); return; } rent[inp.dataset.rent] = n; }
+      const wv = !!(f.with_vehicle && f.with_vehicle.checked), veh = { vprice: {}, dpay: {}, rent: {}, fuel: {} };
+      for (const [k, lbl] of [["vprice", "El precio del vehículo"], ["dpay", "El pago al chofer"], ["rent", "El alquiler"], ["fuel", "El combustible"]]) {
+        for (const inp of $$("[data-" + k + "]", f)) { const n = numOrNull(inp.value); if (Number.isNaN(n)) { toast(lbl + " tiene que ser un número.", "bad"); inp.focus(); return; } veh[k][inp.dataset[k]] = n; }
+      }
       const btn = $("button[type=submit]", f); btn.disabled = true;
       await saveAndRefresh(async () => {
         let offer = o, svc = s;
@@ -1147,11 +1191,8 @@
         } else {
           svc = await db.saveRow("services", s, svcFields);
         }
-        if (!!svc.jeito_drives !== jd) svc = await db.saveRow("services", svc, { jeito_drives: jd });
-        if (jd) {
-          for (const [tierId, amount] of Object.entries(dpay)) await saveRate({ service_id: svc.id, tier_id: tierId }, amount);
-          for (const [tierId, amount] of Object.entries(rent)) await saveRate({ service_id: svc.id, tier_id: tierId }, amount, "rent_amount");
-        }
+        await saveSvcVehicle(svc, wv, veh, P.month, allYear);
+        if (svc.jeito_drives) svc = await db.saveRow("services", svc, { jeito_drives: false });   // el vehículo ahora va como traslado propio de la experiencia
         const img = await applyPhoto(photo, "services", svc.id);
         if (img !== undefined) await db.saveRow("services", svc, { image_url: img });
         await savePrices(offer.id, P.month, vals, allYear);
@@ -1159,6 +1200,32 @@
       }, isNew ? "Servicio creado." : "Guardado.", isNew);
       if ($("#svcForm button[type=submit]")) $("#svcForm button[type=submit]").disabled = false;
     });
+  }
+  // el auto o van de una experiencia es un traslado propio de ese servicio (no aparece en la lista de Traslados)
+  function svcTransfer(serviceId) { return ((state.cat || {}).transfers || []).find(t => t.service_id === serviceId) || null; }
+  async function saveSvcVehicle(svc, on, veh, ym, allYear) {
+    let lt = svcTransfer(svc.id);
+    if (!on) { if (lt && lt.active) await db.saveRow("transfers", lt, { active: false }); return; }
+    const names = { name_es: "Traslado · " + svc.name_es, name_pt: "Traslado · " + (svc.name_pt || svc.name_es), name_en: "Transfer · " + (svc.name_en || svc.name_es), default_time: svc.default_time || null };
+    if (!lt) { lt = await db.saveRow("transfers", null, Object.assign({ service_id: svc.id, active: true }, names)); state.cat.transfers.push(lt); }
+    else { const fx = {}; if (!lt.active) fx.active = true; Object.keys(names).forEach(k => { if ((lt[k] || null) !== names[k]) fx[k] = names[k]; }); if (Object.keys(fx).length) lt = await db.saveRow("transfers", lt, fx); }
+    for (const [tierId, amount] of Object.entries(veh.dpay)) await saveRate({ transfer_id: lt.id, tier_id: tierId }, amount);
+    for (const [tierId, amount] of Object.entries(veh.rent)) await saveRate({ transfer_id: lt.id, tier_id: tierId }, amount, "rent_amount");
+    for (const [tierId, amount] of Object.entries(veh.fuel)) await saveRate({ transfer_id: lt.id, tier_id: tierId }, amount, "fuel_amount");
+    await saveTrfPrices(lt.id, ym, veh.vprice, allYear);
+  }
+  // ejemplo en vivo en la ficha: cuánto paga el cliente, cuánto cuesta y cuánto queda, en auto y en van
+  function drawSvcExample(form) {
+    const el = $("#sfEx", form); if (!el) return;
+    if (!form.with_vehicle || !form.with_vehicle.checked) { el.innerHTML = ""; return; }
+    const n = x => { const v = numOrNull(x); return v == null || Number.isNaN(v) ? 0 : v; }, get = (k, t) => { const i = $(`[data-${k}="${t}"]`, form); return i ? n(i.value) : 0; };
+    const pa = n(form.pa && form.pa.value), aa = n(form.aa && form.aa.value);
+    const coms = state.comRates ? Object.values(state.comRates).filter(x => x > 0) : [], com = coms.length ? Math.max.apply(null, coms) : 0;
+    el.innerHTML = tiersActive().map((t, k, all) => {
+      const px = t.pax_to, veh = k === 0 && all.length > 1 ? "auto" : k === all.length - 1 && all.length > 1 ? "van" : "vehículo";
+      const pub = get("vprice", t.id) + px * pa, cost = px * aa + get("rent", t.id) + get("dpay", t.id) + get("fuel", t.id) + com, g = pub - cost;
+      return `<div class="sv-exr"><b>Ejemplo: ${px} adultos en ${veh}</b><span>cliente ${money(pub)} · costos ${money(cost)}${com ? " (con venta " + money(com) + ")" : ""}</span><b class="${g < 0 ? "neg" : "pos"}">ganancia ${money(g)}${pub > 0 ? " · " + Math.round(g / pub * 100) + "%" : ""}</b></div>`;
+    }).join("");
   }
   // guarda los valores del mes elegido (y, si se pide, los copia a los meses vacíos del año)
   async function savePrices(offerId, ym, vals, allYear) {
@@ -1185,7 +1252,7 @@
     const keepForm = !ok && P.dirty;          // si falló, no borro lo que la persona escribió
     if (state.view === "prov") {
       const tabs = $("#pvTabs");
-      if (tabs) { const nO = state.cat.offers.filter(o => o.active && (svcById(o.service_id) || {}).active !== false).length; tabs.querySelector('[data-t=prov] span').textContent = state.cat.providers.filter(x => x.active).length; tabs.querySelector('[data-t=svc] span').textContent = nO; const ts = tabs.querySelector('[data-t=trf] span'); if (ts) ts.textContent = state.cat.transfers.filter(x => x.active).length; }
+      if (tabs) { const nO = state.cat.offers.filter(o => o.active && (svcById(o.service_id) || {}).active !== false).length; tabs.querySelector('[data-t=prov] span').textContent = state.cat.providers.filter(x => x.active).length; tabs.querySelector('[data-t=svc] span').textContent = nO; const ts = tabs.querySelector('[data-t=trf] span'); if (ts) ts.textContent = state.cat.transfers.filter(x => x.active && !x.service_id).length; }
       if (!keepForm) renderPvDetail();
       renderPvList();
     }
@@ -1303,13 +1370,25 @@
   function numSigned(v) { const s = String(v == null ? "" : v).trim().replace(",", ".").replace("−", "-"); if (s === "" || s === "-") return null; const n = Number(s); return isFinite(n) ? Math.round(n * 100) / 100 : NaN; }
   function numFx(v) { const s = String(v == null ? "" : v).trim().replace(",", "."); if (s === "") return null; const n = Number(s); return isFinite(n) && n > 0 ? Math.round(n * 10000) / 10000 : NaN; }
   function itemPublic(i) { if (i.kind === "transfer") return Number(i.total_price) || 0; return (i.n_adults || 0) * (Number(i.public_adult) || 0) + (i.n_minors || 0) * (Number(i.public_minor) || 0); }
-  function itemCost(i) { const c = i._cost; if (i.kind === "transfer" || !c) return null; return (i.n_adults || 0) * (Number(c.agency_adult) || 0) + (i.n_minors || 0) * (Number(c.agency_minor) || 0); }
+  function itemCost(i) { const c = i._cost; if (i.kind === "transfer") { const e = trfCostEst(i); return e ? e.total : null; } if (!c) return null; return (i.n_adults || 0) * (Number(c.agency_adult) || 0) + (i.n_minors || 0) * (Number(c.agency_minor) || 0); }
   function addDays(ymd, n) { const d = new Date(ymd + "T12:00:00"); d.setDate(d.getDate() + n); return d.toISOString().slice(0, 10); }
   function daysBetween(a, b) { if (!a || !b || b < a) return []; const out = []; let d = a; for (let k = 0; k < 120 && d <= b; k++) { out.push(d); d = addDays(d, 1); } return out; }
   function dayLabel(ymd, idx) { const d = new Date(ymd + "T12:00:00"); return (idx != null ? "Día " + (idx + 1) + " · " : "") + DIAS[d.getDay()] + " " + fmtDate(ymd); }
   function agesOf(t) { return (String(t || "").match(/\d{1,2}/g) || []).map(Number); }
   function agesCount(t) { return agesOf(t).length; }
   function paxOf(w) { return (Number(w.adults) || 0) + agesCount(w.minors_ages); }
+  // la experiencia y su auto o van van juntos (mismo día): si se mueve o se quita una, la otra también
+  function vehMate(items, x) {
+    if (!x) return null;
+    if (x.kind === "service") { const lt = svcTransfer(x.service_id); return lt ? items.find(i => i !== x && i.kind === "transfer" && i.transfer_id === lt.id && i.day === x.day) || null : null; }
+    const t = trfById(x.transfer_id); return t && t.service_id ? items.find(i => i !== x && i.kind === "service" && i.service_id === t.service_id && i.day === x.day) || null : null;
+  }
+  // costo estimado de un traslado (chofer + alquiler + combustible) según el tramo de pasajeros
+  function trfCostEst(x) {
+    const tier = tiersActive().find(t => (x.pax || 0) >= t.pax_from && (x.pax || 0) <= t.pax_to); if (!tier) return null;
+    const r = rateFor({ transfer_id: x.transfer_id, tier_id: tier.id }); if (!r) return null;
+    return { drv: Number(r.amount) || 0, rent: Number(r.rent_amount) || 0, fuel: Number(r.fuel_amount) || 0, total: (Number(r.amount) || 0) + (Number(r.rent_amount) || 0) + (Number(r.fuel_amount) || 0) };
+  }
   function countsFor(w, rules) {
     let a = Number(w.adults) || 0, m = 0, i = 0;
     agesOf(w.minors_ages).forEach(x => { if (x > rules.minor_age_max) a++; else if (rules.infant_age_max != null && x <= rules.infant_age_max) i++; else m++; });
@@ -1549,7 +1628,7 @@
         ${isT ? `<div class="c-pr"><label>Precio</label><input inputmode="decimal" data-i="total_price" value="${x.total_price == null ? "" : Number(x.total_price)}" ${dis}></div><div class="c-pr"></div>`
         : `<div class="c-pr"><label>Adulto</label><input inputmode="decimal" data-i="public_adult" value="${x.public_adult == null ? "" : Number(x.public_adult)}" ${dis}></div>
         <div class="c-pr"><label>Menor</label><input inputmode="decimal" data-i="public_minor" value="${x.public_minor == null ? "" : Number(x.public_minor)}" ${dis}></div>`}
-        <div class="c-sub"><label>Subtotal</label><b>${money(pub)}</b>${showCost ? (isT ? `<small>chofer propio (costo en Logística)</small>` : `<small>costo ${cost == null ? "—" : money(cost)} · <span class="${pub - (cost || 0) < 0 ? "neg" : "pos"}">gan. ${money(pub - (cost || 0))}</span></small>`) : ""}</div>
+        <div class="c-sub"><label>Subtotal</label><b>${money(pub)}</b>${showCost ? (isT ? (cost == null ? `<small>chofer propio · sin costos cargados</small>` : `<small title="chofer ${money(trfCostEst(x).drv)} · alquiler ${money(trfCostEst(x).rent)} · combustible ${money(trfCostEst(x).fuel)}">costo est. ${money(cost)} · <span class="${pub - cost < 0 ? "neg" : "pos"}">gan. ${money(pub - cost)}</span></small>`) : `<small>costo ${cost == null ? "—" : money(cost)} · <span class="${pub - (cost || 0) < 0 ? "neg" : "pos"}">gan. ${money(pub - (cost || 0))}</span></small>`) : ""}</div>
         <div class="c-x">${ed ? `<button class="btn sm ghost danger" data-act="delitem" title="Quitar">✕</button>` : ""}</div></div>`;
     };
     html += `<div class="card it-sec"><h3 class="t">Día por día${ed && W.items.length ? `<button class="btn sm" id="itRefresh" title="Trae los valores actuales de Proveedores y Traslados">↻ Actualizar precios del catálogo</button>` : ""}</h3><div class="pad">`;
@@ -1582,7 +1661,7 @@
       <div class="l big"><span>Total</span><span>${money(total)}</span></div>
       ${fx && !Number.isNaN(fx) ? `<div class="l pix"><span>Pagando por Pix (${String(fx).replace(".", ",")})</span><b>R$ ${Math.round(total * fx).toLocaleString("es-AR")}</b></div>` : ""}
       ${payers ? `<div class="l sm"><span>Promedio por pasajero (${payers})</span><span>${money(Math.round(total / payers))}</span></div>` : ""}
-      ${showCost ? `<div class="l sm sep"><span>Costo (lo que paga Jeito)${W.items.some(x => x.kind === "transfer") ? "<br><small>sin los traslados: los hacen nuestros choferes (se ve en Logística)</small>" : ""}</span><span>${money(costT)}</span></div><div class="l"><span>Ganancia</span><b class="${total - costT < 0 ? "neg" : "pos"}">${money(total - costT)}${total > 0 ? " · " + Math.round((total - costT) * 100 / total) + "%" : ""}</b></div>` : ""}`;
+      ${showCost ? `<div class="l sm sep"><span>Costo (lo que paga Jeito)${W.items.some(x => x.kind === "transfer") ? "<br><small>traslados: chofer, alquiler y combustible estimados. El costo de venta y la publicidad se suman al cerrar (ver Finanzas)</small>" : ""}</span><span>${money(costT)}</span></div><div class="l"><span>Ganancia</span><b class="${total - costT < 0 ? "neg" : "pos"}">${money(total - costT)}${total > 0 ? " · " + Math.round((total - costT) * 100 / total) + "%" : ""}</b></div>` : ""}`;
   }
   function versionsCardHTML(sees) {
     const I = state.itin, ed = can("editarItinerarios"), dis = ed ? "" : "disabled";
@@ -1630,7 +1709,7 @@
       if (t.dataset.act === "shown" || t.dataset.act === "name") return onVersionDisplay(t);
       if (!ed) return;
       if (t.dataset.f === "show_item_prices") { W.it.show_item_prices = t.value === "1"; changed(false); }
-      if (t.dataset.i === "day") { W.items[+t.closest(".it-row").dataset.k].day = t.value; changed(true); }
+      if (t.dataset.i === "day") { const x = W.items[+t.closest(".it-row").dataset.k], mate = vehMate(W.items, x); x.day = t.value; if (mate) mate.day = t.value; changed(true); }
       if (t.dataset.f === "start_date" || t.dataset.f === "end_date") changed(true);
       if (t.dataset.f === "adults" || t.dataset.f === "minors_ages") { await requoteTransfers(); changed(true); }
     });
@@ -1650,7 +1729,7 @@
       if (b.dataset.act === "xls" && li) return exportVersion(I.versions.find(v => v.id === li.dataset.id));
       if (!ed) return;
       if (b.dataset.act === "delhotel") { W.hotels.splice(+b.closest(".hotel-row").dataset.k, 1); changed(true); }
-      else if (b.dataset.act === "delitem") { W.items.splice(+b.closest(".it-row").dataset.k, 1); changed(true); }
+      else if (b.dataset.act === "delitem") { const x = W.items[+b.closest(".it-row").dataset.k], mate = vehMate(W.items, x); W.items.splice(W.items.indexOf(x), 1); if (mate && x.kind === "service") { W.items.splice(W.items.indexOf(mate), 1); toast("Se quitó también su vehículo (" + mate.name_es + ").", "ok"); } changed(true); }
       else if (b.id === "itAddHotel") { W.hotels.push({ name: "", date_from: W.it.start_date || null, date_to: W.it.end_date || null }); changed(true); const ins = $$("#itHotels [data-h=name]"); if (ins.length) ins[ins.length - 1].focus(); }
       else if (b.classList.contains("add-svc")) pickServiceModal(b.dataset.day);
       else if (b.classList.contains("add-trf")) pickTransferModal(b.dataset.day);
@@ -1847,7 +1926,7 @@
       $("#pkList").innerHTML = list.map(g => {
         const s = g[0], n = countsFor(W.it, s), meta = [typeName(s.service_type_id), zoneName(s.zone_id), s.duration].filter(Boolean).join(" · ");
         const minAg = g.filter(o => o.agency_adult != null).reduce((a, o) => a == null || o.agency_adult < a ? o.agency_adult : a, null);
-        return `<div class="pk"><div class="pk-h">${s.image_url ? `<img class="pk-img" src="${esc(s.image_url)}" alt="" loading="lazy">` : ""}<b>${esc(s.name_es)}</b><small>${meta ? esc(meta) + " · " : ""}menor hasta ${s.minor_age_max} años${s.infant_age_max != null ? " · bebés gratis hasta " + s.infant_age_max : ""}</small><small>Para este grupo: ${n.a} adulto${n.a === 1 ? "" : "s"}${n.m ? " · " + n.m + " menor" + (n.m > 1 ? "es" : "") : ""}${n.i ? " · " + n.i + " bebé" + (n.i > 1 ? "s" : "") + " sin cargo" : ""}</small>${(() => { const ts = svcTimes(svcById(s.service_id)); return ts.length > 1 ? `<div class="chips pk-times"><small>Horarios:</small>${ts.map(t => `<button type="button" class="chip${$("#pkTime") && $("#pkTime").value === t ? " on" : ""}" data-pktime="${esc(t)}">${esc(t)}</button>`).join("")}</div>` : ""; })()}</div>
+        return `<div class="pk"><div class="pk-h">${s.image_url ? `<img class="pk-img" src="${esc(s.image_url)}" alt="" loading="lazy">` : ""}<b>${esc(s.name_es)}</b><small>${meta ? esc(meta) + " · " : ""}menor hasta ${s.minor_age_max} años${s.infant_age_max != null ? " · bebés gratis hasta " + s.infant_age_max : ""}</small><small>Para este grupo: ${n.a} adulto${n.a === 1 ? "" : "s"}${n.m ? " · " + n.m + " menor" + (n.m > 1 ? "es" : "") : ""}${n.i ? " · " + n.i + " bebé" + (n.i > 1 ? "s" : "") + " sin cargo" : ""}</small>${(() => { const ts = svcTimes(svcById(s.service_id)); return (svcTransfer(s.service_id) || {}).active ? `<div class="pk-veh">🚐 Incluye auto o van de Jeito: se suma el vehículo para ${paxOf(W.it)} pasajeros</div>` : ""; })()}${(() => { const ts = svcTimes(svcById(s.service_id)); return ts.length > 1 ? `<div class="chips pk-times"><small>Horarios:</small>${ts.map(t => `<button type="button" class="chip${$("#pkTime") && $("#pkTime").value === t ? " on" : ""}" data-pktime="${esc(t)}">${esc(t)}</button>`).join("")}</div>` : ""; })()}</div>
           ${g.map(o => { const sub = o.public_adult == null ? null : n.a * Number(o.public_adult) + n.m * Number(o.public_minor || 0); const cost = o.agency_adult == null ? null : n.a * Number(o.agency_adult) + n.m * Number(o.agency_minor || 0);
             return `<div class="pk-o"><div class="grow">${priv ? `<b>${esc(o.provider || "")}</b>${g.length > 1 && o.agency_adult != null && o.agency_adult === minAg ? ' <span class="ist cerrada">menor costo</span>' : ""}<br>` : ""}<small>${o.public_adult == null ? `<span class="warn">sin valor en ${esc(periodLabel(ym))}: se agrega vacío y lo cargás a mano</span>` : `${money(o.public_adult)} adulto · ${money(o.public_minor)} menor → <b>${money(sub)}</b>`}${priv && cost != null && sub != null ? ` · costo ${money(cost)} · <span class="${sub - cost < 0 ? "neg" : "pos"}">gan. ${money(sub - cost)}</span>` : ""}</small></div><button class="btn sm primary" data-offer="${o.offer_id}">Agregar</button></div>`; }).join("")}</div>`;
       }).join("") || `<div class="empty">${cat.length ? "Nada coincide con la búsqueda." : "El catálogo está vacío: cargá servicios en Proveedores → Servicios."}</div>`;
@@ -1858,16 +1937,21 @@
     draw(""); $("#pkQ").focus(); $("#pkQ").addEventListener("input", e => draw(e.target.value));
     $("#pkTime").addEventListener("input", e => $$("[data-pktime]").forEach(x => x.classList.toggle("on", x.dataset.pktime === e.target.value)));
     $("#mCancel").addEventListener("click", closeModal);
-    $("#pkList").addEventListener("click", e => {
+    $("#pkList").addEventListener("click", async e => {
       const tb = e.target.closest("[data-pktime]");
       if (tb) { $("#pkTime").value = tb.dataset.pktime; $$("[data-pktime]").forEach(x => x.classList.toggle("on", x === tb)); return; }
       const b = e.target.closest("button[data-offer]"); if (!b) return;
-      const o = cat.find(x => x.offer_id === b.dataset.offer), n = countsFor(W.it, o);
+      const o = cat.find(x => x.offer_id === b.dataset.offer), n = countsFor(W.it, o), lt = svcTransfer(o.service_id), tm = $("#pkTime").value || o.default_time || "";
+      if (lt && lt.active) {
+        const px = paxOf(W.it); let tl = []; try { tl = await trfFor(ym); } catch (e) { }
+        const q = quoteFrom(tl, lt.id, px);
+        W.items.push({ kind: "transfer", transfer_id: lt.id, day, time: tm, name_es: lt.name_es, pax: px, tier_label: q.label, total_price: q.price, catalog_total_price: q.price, from_item_id: null });
+      }
       W.items.push({ kind: "service", offer_id: o.offer_id, service_id: o.service_id, day, time: $("#pkTime").value || o.default_time || "", name_es: o.name_es,
         n_adults: n.a, n_minors: n.m, n_infants: n.i, public_adult: o.public_adult == null ? null : Number(o.public_adult), public_minor: o.public_minor == null ? null : Number(o.public_minor),
         catalog_public_adult: o.public_adult == null ? null : Number(o.public_adult), catalog_public_minor: o.public_minor == null ? null : Number(o.public_minor), from_item_id: null,
         _cost: priv ? { provider_name: o.provider, agency_adult: o.agency_adult, agency_minor: o.agency_minor } : null });
-      I.dirty = true; saveDraftSoon(); closeModal(); renderItinEditor(); toast("Agregado: " + o.name_es + ". Se guarda al tocar Guardar.", "ok");
+      I.dirty = true; saveDraftSoon(); closeModal(); renderItinEditor(); toast("Agregado: " + o.name_es + (lt && lt.active ? " con su vehículo para " + paxOf(W.it) + " pasajeros" : "") + ". Se guarda al tocar Guardar.", "ok");
     });
   }
   /* ---------- elegir traslado ---------- */
@@ -1875,6 +1959,7 @@
     const I = state.itin, W = I.work, ym = day.slice(0, 7), days = daysBetween(W.it.start_date, W.it.end_date), pax = paxOf(W.it);
     openModal(`<h3>Agregar traslado</h3><p>Cargando…</p>`); $("#modal .box").classList.add("wide");
     let list; try { list = await trfFor(ym); } catch (err) { closeModal(); return toast(explainError(err), "bad"); }
+    list = list.filter(t => !(trfById(t.transfer_id) || {}).service_id);     // el auto o van de una experiencia se agrega con la experiencia
     const draw = q => {
       q = (q || "").trim().toLowerCase();
       $("#ptList").innerHTML = list.filter(t => !q || [t.name_es, t.name_pt].join(" ").toLowerCase().includes(q)).map(t => {
@@ -1924,7 +2009,7 @@
 
   function renderTrfList(q) {
     const P = state.prov, tiers = tiersActive();
-    const rows = state.cat.transfers.filter(x => P.showOff || x.active).filter(x => !q || [x.name_es, x.name_pt, x.name_en].join(" ").toLowerCase().includes(q));
+    const rows = state.cat.transfers.filter(x => !x.service_id).filter(x => P.showOff || x.active).filter(x => !q || [x.name_es, x.name_pt, x.name_en].join(" ").toLowerCase().includes(q));
     const body = `<table class="money"><thead><tr><th>Traslado</th><th>Horario</th>${tiers.map(t => `<th class="r">${esc(tierLabel(t))}</th>`).join("")}<th></th></tr></thead><tbody>${rows.map(x => {
       const prs = tiers.map(t => trfPrice(x.id, t.id, P.month)), none = prs.every(p => !p || p.price == null);
       const miss = []; if (!x.name_pt) miss.push("nombre PT"); if (!x.name_en) miss.push("nombre EN");
@@ -1955,7 +2040,9 @@
         ${can("verCostos") ? `<div class="vals"><div class="vals-h"><b>Pago al chofer</b> <span class="muted">· US$ que cobra el chofer por hacer este traslado (se completa solo en Logística, se puede cambiar)</span></div>
           <div class="tiers-grid">${tiers.map(t => { const r = x ? rateFor({ transfer_id: x.id, tier_id: t.id }) : null; return `<div class="field"><label>${esc(tierLabel(t))}</label><input inputmode="decimal" data-dpay="${t.id}" value="${val(r && r.amount)}" ${dis}></div>`; }).join("")}</div></div>
         <div class="vals"><div class="vals-h"><b>Alquiler del auto</b> <span class="muted">· US$ que cuesta el auto alquilado para este traslado. Se suma solo cuando en Logística se le asigna un vehículo <b>alquilado</b>.</span></div>
-          <div class="tiers-grid">${tiers.map(t => { const r = x ? rateFor({ transfer_id: x.id, tier_id: t.id }) : null; return `<div class="field"><label>${esc(tierLabel(t))}</label><input inputmode="decimal" data-rent="${t.id}" value="${val(r && r.rent_amount)}" ${dis}></div>`; }).join("")}</div></div>` : ""}
+          <div class="tiers-grid">${tiers.map(t => { const r = x ? rateFor({ transfer_id: x.id, tier_id: t.id }) : null; return `<div class="field"><label>${esc(tierLabel(t))}</label><input inputmode="decimal" data-rent="${t.id}" value="${val(r && r.rent_amount)}" ${dis}></div>`; }).join("")}</div></div>
+        <div class="vals"><div class="vals-h"><b>Combustible estimado</b> <span class="muted">· US$ que se calcula de nafta para este traslado. Si el chofer carga la nafta real, se usa la real.</span></div>
+          <div class="tiers-grid">${tiers.map(t => { const r = x ? rateFor({ transfer_id: x.id, tier_id: t.id }) : null; return `<div class="field"><label>${esc(tierLabel(t))}</label><input inputmode="decimal" data-fuel="${t.id}" value="${val(r && r.fuel_amount)}" ${dis}></div>`; }).join("")}</div></div>` : ""}
         ${photoBoxHTML(v.image_url, ed)}
         <details ${v.desc_es || v.desc_pt || v.desc_en || v.notes ? "open" : ""}><summary>Descripción para el cliente y notas internas (opcional)</summary>
           <div class="grid3" style="margin-top:10px">
@@ -1989,9 +2076,12 @@
         for (const inp of $$("[data-dpay]", f)) { const n = numOrNull(inp.value); if (Number.isNaN(n)) throw new Error("El pago al chofer tiene que ser un número."); dpay[inp.dataset.dpay] = n; }
         const rent = {};
         for (const inp of $$("[data-rent]", f)) { const n = numOrNull(inp.value); if (Number.isNaN(n)) throw new Error("El alquiler del auto tiene que ser un número."); rent[inp.dataset.rent] = n; }
+        const fuel = {};
+        for (const inp of $$("[data-fuel]", f)) { const n = numOrNull(inp.value); if (Number.isNaN(n)) throw new Error("El combustible tiene que ser un número."); fuel[inp.dataset.fuel] = n; }
         let saved = await db.saveRow("transfers", x, fields);
         for (const [tierId, amount] of Object.entries(dpay)) await saveRate({ transfer_id: saved.id, tier_id: tierId }, amount);
         for (const [tierId, amount] of Object.entries(rent)) await saveRate({ transfer_id: saved.id, tier_id: tierId }, amount, "rent_amount");
+        for (const [tierId, amount] of Object.entries(fuel)) await saveRate({ transfer_id: saved.id, tier_id: tierId }, amount, "fuel_amount");
         const img = await applyPhoto(photo, "transfers", saved.id);
         if (img !== undefined) saved = await db.saveRow("transfers", saved, { image_url: img });
         await saveTrfPrices(saved.id, P.month, vals, allYear);
@@ -2256,7 +2346,7 @@
     const drvOpts = `<option value="">Elegir chofer…</option>` + F.drivers.filter(d => d.active || d.id === j.driver_id).map(d => { const p = driverProblem(d, j.day); return `<option value="${d.id}" ${d.id === j.driver_id ? "selected" : ""} ${p && d.id !== j.driver_id ? "disabled" : ""}>${esc(d.name)}${p ? " (" + p + ")" : ""}</option>`; }).join("");
     const vehOpts = `<option value="">—</option>` + F.vehicles.filter(v => v.active || v.id === j.vehicle_id).map(v => { const p = vehicleProblem(v, j.day); return `<option value="${v.id}" ${v.id === j.vehicle_id ? "selected" : ""} ${p && v.id !== j.vehicle_id ? "disabled" : ""}>${esc(v.name)} · ${v.capacity}${v.ownership === "alquilado" ? " · alquilado" : ""}${p ? " (" + p + ")" : ""}</option>`; }).join("");
     const veh = vehicleById(j.vehicle_id), cap = veh && veh.capacity < j.pax ? `<div class="warnline">⚠ ${j.pax} pax no entran en ${veh.capacity}</div>` : "";
-    const rentTxt = veh && veh.ownership === "alquilado" ? (j.rent_cost == null ? `<div class="warnline">⚠ alquilado: falta el costo del alquiler</div>` : `<span class="sub">alquiler ${money(j.rent_cost)}</span>`) : "";
+    const rentTxt = veh && veh.ownership === "alquilado" ? (j.rent_cost == null ? `<div class="warnline">⚠ alquilado: falta el costo del alquiler</div>` : `<span class="sub">alquiler ${money(j.rent_cost)}</span>`) : !veh && j.rent_cost != null && can("verCostos") ? `<span class="sub">alquiler estimado ${money(j.rent_cost)}</span>` : "";
     const kindTxt = j.kind === "transfer" ? "traslado" : "paseo · lo llevamos nosotros";
     return `<tr class="row ${j.cancelled ? "canc" : ""}" data-id="${j.id}"><td class="time">${esc(j.time || "—")}</td><td><b>${esc(j.name_es)}</b><span class="sub">${kindTxt}${j.dropoff ? " · a " + esc(j.dropoff) : ""}</span></td>${cli}<td class="r">${j.pax}</td><td>${esc(j.pickup || "—")}</td>
       <td>${ed && !j.cancelled ? `<select class="s ${j.driver_id ? "" : "empty"}" data-f="driver_id" ${dis}>${drvOpts}</select>` : esc((driverById(j.driver_id) || {}).name || "—")}</td>
@@ -2328,7 +2418,7 @@
     const who = `<b>${esc(whoName(e.by_user))}</b>`, d = e.detail || {};
     if (e.action === "creado") return `Llegó del itinerario cerrado${e.by_user ? " (" + esc(whoName(e.by_user)) + " cerró la versión)" : ""}`;
     if (e.action === "itinerario") return `Cambió el itinerario${d.change_note && d.change_note.a ? ": " + esc(d.change_note.a) : ""}${d.cancelled && d.cancelled.a ? " · <b>cancelado</b>" : ""}`;
-    const nm = (k, x) => k === "driver_id" ? ((driverById(x) || {}).name || "nadie") : k === "vehicle_id" ? ((vehicleById(x) || {}).name || "ninguno") : k === "driver_pay" || k === "rent_cost" ? money(x) : k === "status" ? (JOB_ST[x] || x) : x == null || x === "" ? "—" : String(x);
+    const nm = (k, x) => k === "driver_id" ? ((driverById(x) || {}).name || "nadie") : k === "vehicle_id" ? ((vehicleById(x) || {}).name || "ninguno") : k === "driver_pay" || k === "rent_cost" || k === "fuel_est" ? money(x) : k === "status" ? (JOB_ST[x] || x) : x == null || x === "" ? "—" : String(x);
     const parts = [];
     Object.entries(d).forEach(([k, v]) => {
       if (k === "status") parts.push(v.a === "visto" ? "lo vio" : v.a === "en_camino" ? "<b>salió</b>" : v.a === "a_bordo" ? "<b>pasajeros a bordo</b>" : v.a === "terminado" ? "<b>terminado</b>" : "estado: " + esc(nm(k, v.a)));
@@ -2336,7 +2426,7 @@
       else if (k === "change_pending") { if (v.a === false) parts.push("vio el cambio del itinerario"); }
       else if (k === "driver_id") parts.push("chofer: " + esc(nm(k, v.de)) + " → <b>" + esc(nm(k, v.a)) + "</b>");
       else if (k === "vehicle_id") parts.push("vehículo: " + esc(nm(k, v.de)) + " → <b>" + esc(nm(k, v.a)) + "</b>");
-      else parts.push(esc({ driver_pay: "pago al chofer", rent_cost: "alquiler del vehículo", time: "hora", pickup: "recoger en", dropoff: "llevar a", note_driver: "nota para el chofer", day: "día", pax: "pasajeros" }[k] || k) + ": " + esc(nm(k, v.de)) + " → <b>" + esc(nm(k, v.a)) + "</b>");
+      else parts.push(esc({ driver_pay: "pago al chofer", rent_cost: "alquiler del vehículo", fuel_est: "combustible estimado", time: "hora", pickup: "recoger en", dropoff: "llevar a", note_driver: "nota para el chofer", day: "día", pax: "pasajeros" }[k] || k) + ": " + esc(nm(k, v.de)) + " → <b>" + esc(nm(k, v.a)) + "</b>");
     });
     return `${who} ${parts.join(" · ") || "editó"}`;
   }
@@ -2703,7 +2793,9 @@
   const FIN_CUR_NAME = { USD: "dólares", BRL: "reales", USDT: "USDT", ARS: "pesos argentinos" };
   const FIN_CATS = ["Publicidad", "Sistema y dominio", "Contador e impuestos", "Comisiones bancarias", "Sueldos y honorarios", "Otros"];
   const FIN_GROUPS = { cob: ["cobro", "devolucion"], pag: ["pago_proveedor", "pago_chofer", "pago_comision"], gas: ["gasto_general"], soc: ["retiro", "aporte"], pas: ["pase", "ajuste"] };
-  const FIN_ICONS = { gasto: "M6 3h12v18l-3-2-3 2-3-2-3 2z M9 8h6M9 12h6", traslado: "M3 13l2-5h14l2 5v5H3z M7 18v2M17 18v2M3 13h18", servicio: "M4 7h16v4a2 2 0 0 0 0 4v4H4v-4a2 2 0 0 0 0-4z" };
+  const FIN_ICONS = { gasto: "M6 3h12v18l-3-2-3 2-3-2-3 2z M9 8h6M9 12h6", traslado: "M3 13l2-5h14l2 5v5H3z M7 18v2M17 18v2M3 13h18", servicio: "M4 7h16v4a2 2 0 0 0 0 4v4H4v-4a2 2 0 0 0 0-4z",
+    llave: "M15 3a6 6 0 1 1-5.6 8.2L3 17.6V21h3.4v-2.2h2.2v-2.2h2.2l1.4-1.4A6 6 0 0 1 15 3z M16.5 7.5h.01", nafta: "M4 21V5a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v16 M3 21h12 M6 8h6 M14 10h2a2 2 0 0 1 2 2v4a1.5 1.5 0 0 0 3 0V9l-3-3",
+    pct: "M19 5L5 19 M6.5 9a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z M17.5 20a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z", mega: "M3 10v4a1 1 0 0 0 1 1h3l6 4V5L7 9H4a1 1 0 0 0-1 1z M17 9a4 4 0 0 1 0 6 M20 6a8 8 0 0 1 0 12" };
   function fIcon(n) { return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="16" height="16" aria-hidden="true"><path d="${FIN_ICONS[n] || FIN_ICONS.gasto}"/></svg>`; }
   // ventana propia para confirmar o pedir un texto (en lugar de las del navegador). Devuelve el texto, true o null.
   function askModal(o) {
@@ -2939,21 +3031,36 @@
 
   /* ---------- Cobros ---------- */
   function finCobListHTML(D) {
-    const F = state.fin, q = (F.q || "").trim().toLowerCase();
-    let list = D.trips.filter(t => F.cobF === "all" ? true : t.falta > 0.005 || t.vendido == null);
+    const F = state.fin, q = (F.q || "").trim().toLowerCase(), ed = D.S.can_edit;
+    let list = D.trips.filter(t => (F.cobF || "due") === "all" ? true : t.falta > 0.005 || t.vendido == null);
     if (q) list = D.trips.filter(t => (t.name + " " + t.number).toLowerCase().includes(q));
     list = list.slice().sort((a, b) => (b.falta > 0.005) - (a.falta > 0.005) || String(a.start || "9").localeCompare(String(b.start || "9")));
-    if (!list.length) return `<div class="placeholder"><b>${q ? "Nadie con ese nombre" : "No hay clientes con saldo pendiente"}</b>${q ? "Probá con el número de cliente." : "Los clientes aparecen acá cuando se cierra su itinerario o cuando se les anota una seña."}</div>`;
-    return list.map(t => {
-      const mv = F.moves.filter(m => (m.kind === "cobro" || m.kind === "devolucion") && m.client_id === t.client_id), open = F.open === t.client_id;
-      const pct = t.vendido ? Math.max(0, Math.min(100, t.cobrado / t.vendido * 100)) : 0;
-      const pill = t.vendido == null ? `<span class="fn-pill b">Seña ${nf(t.cobrado)}</span>` : t.falta > 0.005 ? `<span class="fn-pill y">Debe ${nf(t.falta)}</span>` : t.falta < -0.005 ? `<span class="fn-pill b">A favor ${nf(-t.falta)}</span>` : `<span class="fn-pill g">✓ Pagado</span>`;
-      return `<div class="card fn-card"><div class="fn-who"><div class="av">${esc(initials(t.name))}</div><div class="grow"><b>${esc(t.name)}</b><small>Nº ${esc(t.number)}${t.start ? " · viaja del " + esc(fmtDate(t.start)) + " al " + esc(fmtDate(t.end)) : " · todavía sin itinerario cerrado"}</small></div>${pill}</div>
-        ${t.vendido == null ? `<p class="fn-note" style="margin-top:0">Lo cobrado queda como seña hasta que se cierre su itinerario.</p>` : `${finLine("Total del viaje", fUsd(t.vendido))}<div class="fn-prog"><i style="width:${pct}%"></i></div>
-          <div class="fn-tot"><span class="ok">Cobrado ${fUsd(t.cobrado)}</span><b class="${t.falta > 0.005 ? "warnc" : "ok"}">${t.falta > 0.005 ? "Falta " + fUsd(t.falta) : t.falta < -0.005 ? "A favor " + fUsd(-t.falta) : "Saldado ✓"}</b></div>`}
-        ${open ? `<div class="fn-sub">${mv.map(m => finMoveHTML(m, { short: true })).join("") || `<div class="empty" style="padding:14px">Todavía no pagó nada.</div>`}</div>` : ""}
-        <div class="fn-acts">${D.S.can_edit ? `<button class="btn primary" data-act="cobro" data-id="${esc(t.client_id)}">Registrar cobro</button>` : ""}<button class="btn" data-act="toggle" data-id="${esc(t.client_id)}">${open ? "Ocultar pagos" : "Ver pagos (" + mv.filter(m => !m.voided).length + ")"}</button>${t.vendido != null ? `<button class="btn ghost" data-act="trip" data-id="${esc(t.client_id)}">Detalle</button>` : ""}${open && D.S.can_edit && t.cobrado > 0 ? `<button class="btn ghost danger" data-act="devol" data-id="${esc(t.client_id)}">Registrar devolución</button>` : ""}</div></div>`;
+    if (!list.length) return `<div class="placeholder"><b>${q ? "Nadie con ese nombre" : "No hay clientes con saldo pendiente"}</b>${q ? "Probá con el número de cliente." : "Los clientes aparecen acá cuando se cierra su itinerario o cuando se les anota una seña. Tocá “Todos” para ver también los que ya pagaron."}</div>`;
+    const cnt = { n: 0, v: 0, c: 0, g: 0, cob: 0, f: 0 };
+    const rows = list.map(t => {
+      const mv = F.moves.filter(m => (m.kind === "cobro" || m.kind === "devolucion") && m.client_id === t.client_id && !m.voided), open = F.open === t.client_id, sold = t.vendido != null;
+      const gan = sold ? r2(t.vendido - t.costo) : null, pct = sold && t.vendido ? Math.round(gan / t.vendido * 100) : null;
+      cnt.n++; cnt.cob += t.cobrado; if (sold) { cnt.v += t.vendido; cnt.c += t.costo; cnt.g += gan; cnt.f += Math.max(0, t.falta); }
+      const saldo = !sold ? `<span class="fn-pill b">Seña ${nf(t.cobrado)}</span>` : t.falta > 0.005 ? `<span class="fn-pill y">Debe ${nf(t.falta)}</span>` : t.falta < -0.005 ? `<span class="fn-pill b">A favor ${nf(-t.falta)}</span>` : `<span class="fn-pill g">Saldado ✓</span>`;
+      const warn = sold && (t.no_cost > 0) ? ` <span class="warnc" title="Hay servicios sin costo cargado: la ganancia todavía no es la real">⚠</span>` : "";
+      return `<tr class="row fn-tr ${open ? "sel" : ""}" data-act="${sold ? "trip" : "toggle"}" data-id="${esc(t.client_id)}" title="${sold ? "Ver costos y ganancia" : "Ver pagos"}">
+          <td class="num hm">${esc(t.number)}</td>
+          <td class="fn-cl"><span class="name">${esc(t.name)}</span><span class="sub"><span class="om">Nº ${esc(t.number)} · </span>${t.start ? esc(dShort(t.start)) + " → " + esc(dShort(t.end)) : "sin itinerario cerrado"}</span></td>
+          <td class="r hm">${sold ? fUsd(t.vendido) : "—"}</td>
+          <td class="r hm">${sold ? fUsd(t.costo) : "—"}</td>
+          <td class="r">${sold ? `<b class="${gan >= 0 ? "pos" : "neg"}">${fUsd(gan)}</b>${warn}<span class="sub">${pct}%</span>` : "—"}</td>
+          <td class="r hm">${fUsd(t.cobrado)}${mv.length ? `<button type="button" class="linkbtn fn-pg" data-act="toggle" data-id="${esc(t.client_id)}">${open ? "ocultar" : mv.length + " pago" + (mv.length === 1 ? "" : "s")}</button>` : ""}</td>
+          <td class="r">${saldo}</td>
+          <td class="r fn-act">${ed && (t.falta > 0.005 || !sold) ? `<button type="button" class="btn sm primary" data-act="cobro" data-id="${esc(t.client_id)}">Cobrar</button>` : ""}</td></tr>
+        ${open ? `<tr class="fn-subrow"><td colspan="8"><div class="fn-sub0">${F.moves.filter(m => (m.kind === "cobro" || m.kind === "devolucion") && m.client_id === t.client_id).map(m => finMoveHTML(m, { short: true })).join("") || `<div class="empty" style="padding:12px">Todavía no pagó nada.</div>`}
+          ${ed && t.cobrado > 0 ? `<div class="fn-acts" style="margin-top:6px"><button class="btn sm ghost danger" data-act="devol" data-id="${esc(t.client_id)}">Registrar devolución</button></div>` : ""}</div></td></tr>` : ""}`;
     }).join("");
+    return `<div class="card fn-plan"><div class="tablewrap"><table class="money fn-t">
+      <thead><tr><th class="hm">Nº</th><th>Cliente</th><th class="r hm">Vendido</th><th class="r hm">Costos</th><th class="r">Ganancia</th><th class="r hm">Cobrado</th><th class="r">Saldo</th><th></th></tr></thead>
+      <tbody>${rows}</tbody>
+      <tfoot><tr><td class="hm"></td><td><b>Total</b><span class="sub">${cnt.n} cliente${cnt.n === 1 ? "" : "s"}</span></td><td class="r hm"><b>${fUsd(cnt.v)}</b></td><td class="r hm"><b>${fUsd(cnt.c)}</b></td>
+        <td class="r"><b class="${cnt.g >= 0 ? "pos" : "neg"}">${fUsd(cnt.g)}</b></td><td class="r hm"><b>${fUsd(cnt.cob)}</b></td><td class="r"><b class="${cnt.f > 0.005 ? "warnc" : ""}">${cnt.f > 0.005 ? "Debe " + nf(cnt.f) : "—"}</b></td><td></td></tr></tfoot>
+    </table></div><p class="fn-note fn-plan-n">Tocá un cliente para ver sus costos y la ganancia. ⚠ = hay servicios sin costo cargado.</p></div>`;
   }
   function finCobrosHTML(D) {
     const F = state.fin, chip = (v, l) => `<span class="chip ${(F.cobF || "due") === v ? "on" : ""}" data-act="filter" data-k="cobF" data-v="${v}">${l}</span>`;
@@ -2962,7 +3069,7 @@
         <div class="lg-tools fn-tools"><div class="chips">${chip("due", "Con saldo")}${chip("all", "Todos")}</div><input id="fnQ" class="fn-q" placeholder="Buscar cliente o Nº…" value="${esc(F.q || "")}">${D.S.can_edit ? `<button class="btn gold" data-act="cobro">+ Registrar cobro</button>` : ""}</div></div>
       <div class="kpis lg-kpis"><div class="kpi"><small>Vendido (viajes cerrados)</small><b>${fUsd(tot.reduce((s, t) => s + t.vendido, 0))}</b></div><div class="kpi"><small>Cobrado</small><b>${fUsd(D.trips.reduce((s, t) => s + t.cobrado, 0))}</b></div>
         <div class="kpi ${D.dueTotal ? "bad" : ""}"><small>Por cobrar</small><b>${fUsd(D.dueTotal)}</b></div><div class="kpi"><small>Clientes con saldo</small><b>${D.due.length}</b></div></div>
-      <div class="fn-cols" id="fnCobList">${finCobListHTML(D)}</div>`;
+      <div id="fnCobList">${finCobListHTML(D)}</div>`;
   }
 
   /* ---------- Pagos ---------- */
@@ -3407,37 +3514,66 @@
 
   async function finTripModal(clientId) {
     const F = state.fin, D = F.D, t = D.trips.find(x => x.client_id === String(clientId)), ed = D.S.can_edit;
-    openModal(`<div class="empty">Cargando el detalle…</div>`); $("#modal .box").classList.add("wide");
+    openModal(`<div class="empty">Cargando el detalle…</div>`); $("#modal .box").classList.add("wide", "fn-trip");
     let d; try { d = await db.rpcRead("fin_trip_detail", { p_client: String(clientId) }); } catch (err) { closeModal(); return toast(explainError(err), "bad"); }
     if (!$("#modal")) return;
     const cob = F.moves.filter(m => (m.kind === "cobro" || m.kind === "devolucion") && m.client_id === String(clientId));
     const sum = (l, f) => l.reduce((s, x) => s + (Number(f(x)) || 0), 0);
-    const items = d.items || [], jobs = d.jobs || [], exps = d.expenses || [], rents = d.rentals || [], com = d.commission, adj = Number(d.adjustment) || 0;
-    const vendido = sum(items, x => x.public) + adj, cProv = sum(items, x => x.cost), cDrv = sum(jobs, x => x.pay), cExp = sum(exps, x => x.amount) + sum(rents, x => x.rent) + (com ? Number(com.amount) || 0 : 0);
+    const items = d.items || [], jobs = d.jobs || [], exps = d.expenses || [], rents = d.rentals || [], com = d.commission, ad = d.ad, adj = Number(d.adjustment) || 0;
+    const svcs = items.filter(x => x.kind !== "transfer");
+    const cProv = sum(items, x => x.cost), cDrv = sum(jobs, x => x.pay), cRent = sum(rents, x => x.rent), cGas = sum(exps, x => x.amount), cFuel = sum(jobs.filter(j => !j.fuel_real), j => j.fuel_est);
+    const cCom = com ? Number(com.amount) || 0 : 0, cAd = ad ? Number(ad.amount) || 0 : 0;
+    const vendido = r2(sum(items, x => x.public) + adj), costo = r2(cProv + cDrv + cRent + cGas + cFuel + cCom + cAd), gan = r2(vendido - costo);
+    const pctOf = v => vendido > 0 ? Math.round(v / vendido * 100) : 0;
+    const cobrado = sum(cob.filter(m => !m.voided), m => m.usd * m.dir);
     F.tripItems = items.filter(x => x.key).map(x => ({ client_id: String(clientId), number: finClientNum(clientId), client: finClientName(clientId), key: x.key, day: x.day, name: x.name, cost: x.cost == null ? null : Number(x.cost), cost_cat: x.cost_cat == null ? null : Number(x.cost_cat), note: x.note, paid: Number(x.paid) || 0 }));
-    const svc = x => { const left = x.cost == null ? 0 : r2(Number(x.cost) - Number(x.paid));
-      return `${esc(x.provider || "sin proveedor")} · ${x.cost == null ? `<span class="warnc">sin costo cargado</span>` : "costo " + fUsd(x.cost) + (x.note ? " (catálogo " + (x.cost_cat == null ? "sin cargar" : fUsd(x.cost_cat)) + " · “" + esc(x.note) + "”)" : "") + " · " + (left <= 0.005 ? "pagado ✓" : Number(x.paid) > 0.005 ? "falta pagar " + fUsd(left) : "pendiente de pago")}`; };
-    $("#modal .box").innerHTML = `<h3>${esc(finClientName(clientId))} · Nº ${esc(finClientNum(clientId))}</h3><p>${t && t.start ? "Viaje del " + esc(fmtDate(t.start)) + " al " + esc(fmtDate(t.end)) + ". " : ""}Detalle de cada importe.</p>
-      <div class="fn-sec">Vendido al cliente <b>${fUsd(vendido)}</b></div>
-      ${items.map(x => `<div class="fn-li"><div class="ic">${fIcon(x.kind === "transfer" ? "traslado" : "servicio")}</div><div class="tx"><b>${esc(dShort(x.day))} · ${esc(x.name || "")}</b><small>${x.kind === "transfer" ? "traslado" : svc(x)}</small></div><div class="am">${fUsd(x.public)}</div>
-        <div class="bt">${ed && x.key ? `<button class="btn sm" data-act="cost" data-client="${esc(String(clientId))}" data-key="${esc(x.key)}">Costo real</button>` : ""}</div></div>`).join("") || `<div class="empty" style="padding:12px">Sin servicios.</div>`}
-      ${adj ? `<div class="fn-li"><div class="ic">±</div><div class="tx"><b>Ajuste del itinerario</b></div><div class="am">${fUsd(adj)}</div></div>` : ""}
-      <div class="fn-sec">Costos <b>${fUsd(cProv + cDrv + cExp)}</b></div>
-      ${finLine("Proveedores", fUsd(cProv))}
-      ${jobs.map(j => `<div class="fn-li"><div class="ic">${fIcon("traslado")}</div><div class="tx"><b>${esc(dShort(j.day))} ${esc(j.time || "")} · ${esc(j.name || "")}</b><small>${esc(j.driver || "sin chofer")} · ${esc(JOB_ST[j.status] || j.status)}</small></div><div class="am">${j.pay == null ? `<span class="warnc">sin pago</span>` : fUsd(j.pay)}</div></div>`).join("")}
-      ${exps.map(x => `<div class="fn-li"><div class="ic">${fIcon("gasto")}</div><div class="tx"><b>${esc(dShort(x.day))} · ${esc((EXP_CAT[x.category] || x.category).replace(/^\S+\s/, ""))}</b><small>pagó ${x.paid_by === "jeito" ? "Jeito" : "el chofer"}${x.description ? " · " + esc(x.description) : ""}</small></div><div class="am">${fUsd(x.amount)}</div></div>`).join("")}
-      ${rents.map(x => `<div class="fn-li"><div class="ic">${fIcon("traslado")}</div><div class="tx"><b>Alquiler · ${esc(dShort(x.day))} ${esc(x.time || "")} · ${esc(x.name || "")}</b><small>${esc(x.vehicle || "vehículo alquilado")} · ${esc(x.provider || "rentadora")}</small></div><div class="am">${fUsd(x.rent)}</div></div>`).join("")}
-      ${com && (Number(com.amount) > 0 || !com.auto || (com.seller_id && (state.users.find(u => u.id === com.seller_id) || {}).role === "ventas")) ? `<div class="fn-li"><div class="ic">%</div><div class="tx"><b>Comisión de venta · ${esc(com.seller_id ? userName(com.seller_id) : "sin vendedor")}</b><small>${com.auto ? "fija desde que se cerró el itinerario" : "corregida por " + esc(whoName(com.by)) + ": “" + esc(com.note || "") + "”"}</small></div><div class="am">${fUsd(com.amount)}</div>
-        <div class="bt">${ed ? `<button class="btn sm" data-act="comfix" data-client="${esc(String(clientId))}" data-amount="${Number(com.amount)}">Corregir</button>` : ""}</div></div>` : ""}
-      ${finLine("<b>Ganancia del viaje</b>", `<span class="${vendido - cProv - cDrv - cExp >= 0 ? "ok" : "bad"}">${fUsd(vendido - cProv - cDrv - cExp)}</span>`, "l")}
-      <div class="fn-sec">Cobrado al cliente <b>${fUsd(sum(cob.filter(m => !m.voided), m => m.usd * m.dir))}</b></div>
-      ${cob.map(m => finMoveHTML(m, { short: true, noVoid: true })).join("") || `<div class="empty" style="padding:12px">Todavía no pagó nada.</div>`}
-      <div class="acts"><button type="button" class="btn primary" id="mCancel">Cerrar</button></div>`;
-    $("#mCancel").addEventListener("click", closeModal);
+    const uniq = l => Array.from(new Set(l.filter(Boolean)));
+    const names = l => { const u = uniq(l); return u.length > 2 ? u.slice(0, 2).join(", ") + " y " + (u.length - 2) + " más" : u.join(", "); };
+    const noCost = svcs.filter(x => x.cost == null).length, noPay = jobs.filter(j => j.pay == null).length;
+    const gasTxt = Object.entries(exps.reduce((o, x) => { const k = (EXP_CAT[x.category] || x.category || "Otros").replace(/^\S+\s/, ""); o[k] = (o[k] || 0) + Number(x.amount); return o; }, {})).map(([k, v]) => k + " " + nf(v)).join(" · ");
+    const showCom = com && (Number(com.amount) > 0 || !com.auto || (com.seller_id && (state.users.find(u => u.id === com.seller_id) || {}).role === "ventas"));
+    const estTag = '<span class="tg-est">estimado</span>', rentEst = rents.filter(x => x.est);
+    const grp = (ic, cls, title, sub, v, extra) => `<div class="tg"><div class="ic ${cls}">${fIcon(ic)}</div><div class="tx"><b>${title}</b><small>${sub}</small><div class="tg-bar"><i style="width:${Math.min(100, pctOf(v))}%"></i></div></div>
+        <div class="am">${v ? fUsd(v) : `<span class="muted">US$ 0</span>`}<small>${pctOf(v)}%</small></div>${extra ? `<div class="bt">${extra}</div>` : ""}</div>`;
+    const P = D.partners, cp = D.company.pct, endYm = t && t.end ? String(t.end).slice(0, 7) : null;
+    const shares = P.map(p => ({ name: p.name, pct: p.pct, v: r2(gan * p.pct / 100) })).concat([{ name: "Empresa", pct: cp, v: r2(gan * cp / 100) }]);
+    const svcLine = x => { const left = x.cost == null ? 0 : r2(Number(x.cost) - Number(x.paid));
+      return `<div class="fn-li"><div class="ic">${fIcon(x.kind === "transfer" ? "traslado" : "servicio")}</div><div class="tx"><b>${esc(dShort(x.day))} · ${esc(x.name || "")}</b><small>${x.kind === "transfer" ? "traslado · el costo es el pago al chofer" : esc(x.provider || "sin proveedor") + " · " + (x.cost == null ? `<span class="warnc">sin costo cargado</span>` : "costo " + fUsd(x.cost) + (x.note ? " (catálogo " + (x.cost_cat == null ? "sin cargar" : fUsd(x.cost_cat)) + " · “" + esc(x.note) + "”)" : "") + " · " + (left <= 0.005 ? "pagado ✓" : Number(x.paid) > 0.005 ? "falta pagar " + fUsd(left) : "sin pagar"))}</small></div>
+        <div class="am">${fUsd(x.public)}<small>vendido</small></div><div class="bt">${ed && x.key ? `<button class="btn sm" data-act="cost" data-client="${esc(String(clientId))}" data-key="${esc(x.key)}">Costo real</button>` : ""}</div></div>`; };
+    $("#modal .box").innerHTML = `<div class="tg-head"><div><h3>${esc(finClientName(clientId))} · Nº ${esc(finClientNum(clientId))}</h3>
+        <p>${t && t.start ? esc(dShort(t.start)) + " → " + esc(dShort(t.end)) + " · " : ""}${Number(d.pax) ? d.pax + " pasajero" + (d.pax === 1 ? "" : "s") : ""}</p></div><button type="button" class="x" id="mX" title="Cerrar">×</button></div>
+      <div class="tg-hero"><div class="lbl">Ganancia del viaje</div><div class="big ${gan < 0 ? "neg" : ""}">${fUsd(gan)}</div><p>${vendido > 0 ? pctOf(gan) + "% de lo vendido" : ""}${noCost || noPay ? ` · <span class="tg-w">⚠ ${[noCost ? noCost + " servicio" + (noCost > 1 ? "s" : "") + " sin costo" : "", noPay ? noPay + " sin pago al chofer" : ""].filter(Boolean).join(" y ")}: la ganancia todavía no es la final</span>` : ""}</p>
+        <div class="tg-kp"><div><small>Vendido</small><b>${fUsd(vendido)}</b></div><div><small>Costos</small><b>${fUsd(costo)}</b></div><div class="g"><small>Ganancia</small><b>${fUsd(gan)}</b></div></div></div>
+      <div class="tg-card"><div class="tg-h"><b>Costos del viaje</b><span>% sobre lo vendido</span></div>
+        ${grp("servicio", "c1", "Excursiones · valor agencia", svcs.length ? esc(names(svcs.map(x => x.name))) + (noCost ? ` · <span class="warnc">${noCost} sin costo</span>` : "") : "sin excursiones", cProv)}
+        ${grp("traslado", "c2", "Chofer", jobs.length ? jobs.length + " servicio" + (jobs.length > 1 ? "s" : "") + (uniq(jobs.map(j => j.driver)).length ? " · " + esc(names(jobs.map(j => j.driver))) : "") + (noPay ? ` · <span class="warnc">${noPay} sin pago</span>` : "") : "sin traslados", cDrv)}
+        ${grp("llave", "c3", "Alquiler del auto" + (rentEst.length ? estTag : ""), rents.length ? esc(names(rents.filter(x => !x.est).map(x => (x.vehicle || "vehículo") + " · " + (x.provider || "rentadora")))) + (rentEst.length ? (rents.some(x => !x.est) ? " · " : "") + rentEst.length + " estimado" + (rentEst.length > 1 ? "s" : "") + " hasta asignar el vehículo" : "") : "sin vehículos alquilados", cRent)}
+        ${grp("nafta", "c4", "Combustible y gastos del viaje" + (cFuel > 0 ? estTag : ""), [exps.length ? esc(gasTxt) : "", cFuel > 0 ? "combustible estimado " + nf(cFuel) + " (hasta que se cargue la nafta real)" : ""].filter(Boolean).join(" · ") || "sin gastos cargados", cGas + cFuel)}
+        ${grp("pct", "c5", "Costo de venta", com && com.seller_id ? esc(userName(com.seller_id)) + (com.n_exp != null && com.unit != null ? " · " + com.n_exp + " experiencia" + (com.n_exp === 1 ? "" : "s") + " × " + fUsd(com.unit) : "") + (com.auto ? "" : " · corregida: “" + esc(com.note || "") + "”") : "sin vendedor", cCom, ed && com ? `<button class="btn sm ghost" data-act="comfix" data-client="${esc(String(clientId))}" data-amount="${cCom}">Corregir</button>` : "")}
+        ${grp("mega", "c6", "Publicidad", ad ? "fija por venta" : "sin publicidad cargada", cAd)}
+        <div class="tg-sum"><span>Total costos</span><span>${fUsd(costo)}</span></div></div>
+      <div class="tg-rep"><div class="lbl">${t && t.dist ? "Así se repartió esta ganancia" : "Así se reparte esta ganancia"}</div>
+        <div class="tg-rbar">${shares.map((x, k) => `<i class="r${k}" style="width:${Math.max(0, x.pct)}%"></i>`).join("")}</div>
+        <div class="tg-split">${shares.map((x, k) => `<div><small><i class="r${k}"></i>${esc(x.name)} · ${nf(x.pct)}%</small><b>${fUsd(x.v)}</b></div>`).join("")}</div>
+        <p>${gan < 0 ? "Este viaje da pérdida: resta de la ganancia del mes. " : ""}${t && t.dist ? "Ya entró en un cierre de mes (Finanzas → Reparto)." : "Se reparte cuando se cierra " + (endYm ? "el mes de " + esc(periodLabel(endYm)) : "el mes del viaje") + ", junto con los demás viajes de ese mes."}</p></div>
+      <details class="tg-det"><summary>Ver cada costo en detalle</summary>
+        <div class="fn-sec">Vendido al cliente <b>${fUsd(vendido)}</b></div>
+        ${items.map(svcLine).join("") || `<div class="empty" style="padding:12px">Sin servicios.</div>`}
+        ${adj ? `<div class="fn-li"><div class="ic">±</div><div class="tx"><b>Ajuste del itinerario</b></div><div class="am">${fUsd(adj)}</div></div>` : ""}
+        ${jobs.length ? `<div class="fn-sec">Chofer <b>${fUsd(cDrv)}</b></div>` + jobs.map(j => `<div class="fn-li"><div class="ic">${fIcon("traslado")}</div><div class="tx"><b>${esc(dShort(j.day))} ${esc(j.time || "")} · ${esc(j.name || "")}</b><small>${esc(j.driver || "sin chofer")} · ${esc(JOB_ST[j.status] || j.status)}${Number(j.fuel_est) > 0 ? " · combustible " + (j.fuel_real ? "real (ver gastos)" : "estimado " + fUsd(j.fuel_est)) : ""}</small></div><div class="am">${j.pay == null ? `<span class="warnc">sin pago</span>` : fUsd(j.pay)}</div></div>`).join("") : ""}
+        ${rents.length ? `<div class="fn-sec">Alquiler del auto <b>${fUsd(cRent)}</b></div>` + rents.map(x => `<div class="fn-li"><div class="ic">${fIcon("llave")}</div><div class="tx"><b>${esc(dShort(x.day))} ${esc(x.time || "")} · ${esc(x.name || "")}</b><small>${x.est ? "estimado: todavía no tiene vehículo asignado" : esc(x.vehicle || "vehículo alquilado") + " · " + esc(x.provider || "rentadora")}</small></div><div class="am">${fUsd(x.rent)}</div></div>`).join("") : ""}
+        ${exps.length ? `<div class="fn-sec">Combustible y gastos <b>${fUsd(cGas)}</b></div>` + exps.map(x => `<div class="fn-li"><div class="ic">${fIcon("nafta")}</div><div class="tx"><b>${esc(dShort(x.day))} · ${esc((EXP_CAT[x.category] || x.category).replace(/^\S+\s/, ""))}</b><small>pagó ${x.paid_by === "jeito" ? "Jeito" : "el chofer"}${x.description ? " · " + esc(x.description) : ""}</small></div><div class="am">${fUsd(x.amount)}</div></div>`).join("") : ""}
+      </details>
+      <details class="tg-det"><summary>Cobrado al cliente: ${fUsd(cobrado)} ${cobrado >= vendido - 0.005 ? "✓" : `· falta ${fUsd(vendido - cobrado)}`}</summary>
+        ${cob.map(m => finMoveHTML(m, { short: true, noVoid: true })).join("") || `<div class="empty" style="padding:12px">Todavía no pagó nada.</div>`}
+      </details>
+      <div class="acts">${ed && cobrado < vendido - 0.005 ? `<button type="button" class="btn" data-act="cobro2" data-id="${esc(String(clientId))}">Registrar cobro</button>` : ""}<button type="button" class="btn primary" id="mCancel">Cerrar</button></div>`;
+    $("#mCancel").addEventListener("click", closeModal); $("#mX").addEventListener("click", closeModal);
     $("#modal .box").addEventListener("click", async e => {
       const b = e.target.closest("[data-act]"); if (!b) return;
       if (b.dataset.act === "cost") return finCostModal(b.dataset.client, b.dataset.key);
       if (b.dataset.act === "comfix") return finComFix(b.dataset.client, Number(b.dataset.amount));
+      if (b.dataset.act === "cobro2") { closeModal(); return finMoveModal("cobro", { client_id: b.dataset.id }); }
       if (b.dataset.act === "photo") { try { window.open(await db.finPhotoUrl(b.dataset.path), "_blank", "noopener"); } catch (err) { toast(explainError(err), "bad"); } }
     });
   }
@@ -3686,6 +3822,7 @@
     c.innerHTML = `<div class="two">
       <div class="stack">
         <div class="card" id="usersCard"></div>
+        <div class="card" id="fixedCard"></div>
         <div class="card"><h3 class="t">Qué puede hacer cada rol</h3>
           <div class="perm"><div class="h">Módulo</div><div class="h">Dirección</div><div class="h">Ventas</div><div class="h">Operac.</div><div class="h">Financ.</div>
           ${PERMS.map(r => `<div>${r[0]}</div>` + r.slice(1).map(x => `<div class="${x}">${x === "y" ? "✓" : x === "r" ? "ver" : "—"}</div>`).join("")).join("")}</div>
@@ -3699,15 +3836,43 @@
         <div class="card" id="systemCard"></div>
       </div></div>`;
     renderUsersCard(); db.loadFleet().then(() => { if (state.view === "admin") renderUsersCard(); }).catch(() => { });
-    db.rpcRead("fin_commission_rates", {}).then(r => { state.comRates = {}; (r || []).forEach(x => { state.comRates[x.user_id] = Number(x.amount); }); if (state.view === "admin") renderUsersCard(); }).catch(() => { state.comRates = null; }); renderListCard("zonesCard", "zones", "Zonas de Miami", state.zones, "Se usan para las tarifas de choferes y para sugerir la zona de cada servicio en Logística.");
+    db.rpcRead("fin_commission_rates", {}).then(r => { state.comRates = {}; (r || []).forEach(x => { state.comRates[x.user_id] = Number(x.amount); }); if (state.view === "admin") { renderUsersCard(); renderFixedCard(); } }).catch(() => { state.comRates = null; }); renderListCard("zonesCard", "zones", "Zonas de Miami", state.zones, "Se usan para las tarifas de choferes y para sugerir la zona de cada servicio en Logística.");
     renderListCard("typesCard", "service_types", "Tipos de servicio", state.serviceTypes, "Clasifican los servicios de los proveedores (etapa 3).");
-    renderMethodsCard(); renderSettingsCard(); renderSystemCard();
+    renderMethodsCard(); renderSettingsCard(); renderSystemCard(); renderFixedCard();
+  }
+
+  // costos fijos de cada venta (publicidad); la comisión de cada vendedor se cambia en Usuarios
+  async function renderFixedCard() {
+    const el = $("#fixedCard"); if (!el) return;
+    el.innerHTML = `<h3 class="t">Costos fijos de cada venta</h3><div class="empty">Cargando…</div>`;
+    let cur; try { cur = await db.rpcRead("fin_ad_rate", {}); } catch (err) { el.innerHTML = `<h3 class="t">Costos fijos de cada venta</h3><div class="note">${esc(/fin_ad_rate/.test(err.message || "") ? "Falta correr el SQL de la versión 1.12 en Supabase." : explainError(err))}</div>`; return; }
+    if (!el.isConnected) return;
+    const amt = cur && cur.amount != null ? Number(cur.amount) : 0;
+    const sellers = state.users.filter(u => u.active && state.comRates && state.comRates[u.id] > 0);
+    el.innerHTML = `<h3 class="t">Costos fijos de cada venta</h3>
+      <form id="adForm" class="pad">
+        <div class="field" style="max-width:240px"><label>Publicidad por venta (US$)</label><input name="ad" inputmode="decimal" autocomplete="off" value="${esc(String(amt).replace(".", ","))}"></div>
+        <p class="help" style="margin:-4px 0 10px">Se suma a los costos de cada cliente que cierra su itinerario y queda fija en ese momento: si después la cambiás, las ventas ya cerradas no cambian.${cur && cur.at ? ` Último cambio: ${esc(userName(cur.by))} · ${esc(fmtDateLong(cur.at))}.` : ""}</p>
+        <label class="toggle" style="margin:0 0 12px"><input type="checkbox" name="apply_open" ${amt === 0 ? "checked" : ""}> Aplicarla también a las ventas ya cerradas que todavía no se repartieron</label>
+        <div class="acts"><button class="btn primary" type="submit">Guardar</button></div>
+      </form>
+      <div class="note">Costo de venta: se carga en cada vendedor (Usuarios → Editar) y se paga por experiencia vendida.${sellers.length ? " Hoy: " + sellers.map(u => esc(u.display_name) + " " + money(state.comRates[u.id]) + " por experiencia").join(" · ") + "." : ""} Solo Dirección ve y cambia estos valores.</div>`;
+    $("#adForm").addEventListener("submit", async e => {
+      e.preventDefault(); const f = e.target, v = numMoney(f.ad.value);
+      if (!(v >= 0)) return toast("Poné el valor de publicidad (0 o más).", "bad");
+      if (v === amt && !f.apply_open.checked) return toast("No había cambios.");
+      try {
+        const n = await db.rpcOk("fin_set_ad_rate", { p_amount: v, p_apply_open: f.apply_open.checked });
+        toast("Publicidad por venta: " + money(v) + "." + (n ? " Se aplicó a " + n + " venta" + (n === 1 ? "" : "s") + " sin repartir." : ""), "ok");
+        renderFixedCard();
+      } catch (err) { toast(explainError(err), "bad"); }
+    });
   }
 
   function renderUsersCard() {
     const el = $("#usersCard"); if (!el) return;
     el.innerHTML = `<h3 class="t">Usuarios <button class="btn sm gold" id="btnNewUser">+ Nuevo usuario</button></h3>
-      <ul class="list">${state.users.filter(u => !((state.fleet || {}).drivers || []).some(d => d.user_id === u.id)).map(u => `<li class="${u.active ? "" : "off"}" data-id="${u.id}"><div class="grow"><b>${esc(u.display_name)}</b><small> · ${esc(u.username)}${u.id === state.me.id ? " · sos vos" : ""}${state.comRates && state.comRates[u.id] ? " · comisión " + money(state.comRates[u.id]) + " por venta" : ""}</small></div><span class="role ${u.role} ${u.active ? "" : "off"}">${esc(ROLES[u.role] || u.role)}${u.active ? "" : " · inactivo"}</span><button class="btn sm" data-act="edit">Editar</button>${u.id === state.me.id ? "" : `<button class="btn sm" data-act="toggle">${u.active ? "Desactivar" : "Activar"}</button>`}</li>`).join("")}</ul>
+      <ul class="list">${state.users.filter(u => !((state.fleet || {}).drivers || []).some(d => d.user_id === u.id)).map(u => `<li class="${u.active ? "" : "off"}" data-id="${u.id}"><div class="grow"><b>${esc(u.display_name)}</b><small> · ${esc(u.username)}${u.id === state.me.id ? " · sos vos" : ""}${state.comRates && state.comRates[u.id] ? " · costo de venta " + money(state.comRates[u.id]) + " por experiencia" : ""}</small></div><span class="role ${u.role} ${u.active ? "" : "off"}">${esc(ROLES[u.role] || u.role)}${u.active ? "" : " · inactivo"}</span><button class="btn sm" data-act="edit">Editar</button>${u.id === state.me.id ? "" : `<button class="btn sm" data-act="toggle">${u.active ? "Desactivar" : "Activar"}</button>`}</li>`).join("")}</ul>
       <div class="note">Al crear un usuario acá se crea también su acceso real (usuario y contraseña). Si alguien olvida la contraseña, dirección la reinicia desde el panel de Supabase → Authentication → Users → "…" → Reset password (o le manda una nueva desde "Send password recovery"); ver la guía.</div>`;
     $("#btnNewUser").addEventListener("click", () => userModal(null));
     el.querySelector("ul").addEventListener("click", async e => {
@@ -3725,10 +3890,10 @@
           <div class="field"><label>Usuario (para entrar)</label><input name="username" value="${esc(u ? u.username : "")}" ${isNew ? 'required pattern="[a-zA-Z0-9._\\-]{3,}" placeholder="carla"' : "disabled"}><span class="help">Letras, números, punto o guion. Sin espacios.</span></div>
           <div class="field"><label>Nombre que se muestra</label><input name="display_name" value="${esc(u ? u.display_name : "")}" required placeholder="Carla"></div>
           <div class="field"><label>Rol</label><select name="role">${Object.entries(ROLES).filter(([k]) => k !== "chofer").map(([k, v]) => `<option value="${k}" ${u && u.role === k ? "selected" : ""}>${v}</option>`).join("")}</select></div>
-          ${state.comRates ? `<div class="field"><label>Comisión por venta (US$)</label><input name="commission" inputmode="decimal" autocomplete="off" value="${u && state.comRates[u.id] ? esc(String(state.comRates[u.id]).replace(".", ",")) : "0"}"><span class="help">Monto fijo por cada cliente que cierra. A los socios se les deja en 0.</span></div>` : ""}
+          ${state.comRates ? `<div class="field"><label>Costo de venta por experiencia (US$)</label><input name="commission" inputmode="decimal" autocomplete="off" value="${u && state.comRates[u.id] ? esc(String(state.comRates[u.id]).replace(".", ",")) : "0"}"><span class="help">Se le paga por cada experiencia que vende (los traslados no cuentan). Si alguien no cobra por vender, dejalo en 0.</span></div>` : ""}
           ${isNew ? `<div class="field"><label>Contraseña inicial</label><input name="password" type="text" required minlength="${PASSWORD_MIN}" placeholder="mínimo ${PASSWORD_MIN} caracteres"><span class="help">Pasásela a la persona por un canal privado; la puede cambiar desde "mi usuario".</span></div>` : ""}
         </div>
-        ${state.comRates && !isNew ? `<label class="toggle" style="margin:2px 0 12px"><input type="checkbox" name="apply_open"> Si cambia la comisión, aplicarla también a sus ventas ya cerradas que todavía no se repartieron</label>` : ""}
+        ${state.comRates && !isNew ? `<label class="toggle" style="margin:2px 0 12px"><input type="checkbox" name="apply_open"> Si cambia, aplicarlo también a sus ventas ya cerradas que todavía no se repartieron</label>` : ""}
         <div class="acts"><button type="button" class="btn" id="mCancel">Cancelar</button><button type="submit" class="btn primary">${isNew ? "Crear usuario" : "Guardar"}</button></div>
       </form>`);
     $("#mCancel").addEventListener("click", closeModal);
@@ -3823,7 +3988,7 @@
     if (!el.isConnected) return;   // el usuario cambió de pantalla mientras cargaba
     el.innerHTML = `<h3 class="t">Sistema <button class="btn sm" id="btnBackup">Hacer backup ahora</button></h3>
       <ul class="list">
-        <li><div class="grow">Versión publicada (la que exige la base)</div><b>${esc(state.remoteVersion || "?")}</b><button class="btn sm" id="btnVer">✎</button></li>
+        <li><div class="grow">Versión publicada (la que exige la base; se actualiza sola cuando alguien de Dirección abre la nueva)</div><b>${esc(state.remoteVersion || "?")}</b><button class="btn sm" id="btnVer">✎</button></li>
         <li><div class="grow">Versión de esta pestaña</div><b>${APP_VERSION}</b></li>
         <li><div class="grow">Libro de movimientos de dinero</div><small>${ledger == null ? "—" : ledger + " asientos"}</small></li>
       </ul>
@@ -3906,16 +4071,21 @@
       if (!state.me) {
         // ¿es un chofer? (los choferes no son usuarios del equipo: solo ven lo suyo)
         try { state.driver = { home: await loadDriverHome(), tab: "jobs", day: "hoy" }; } catch (e) { state.driver = null; }
-        render(); setSync("ok", "Conectado"); return;
+        render(); setSync("ok", "Conectado"); renderUpdateBar(); return;
       }
       await db.loadBase();
       if (can("verClientes")) await db.loadClients();
       if (can("editarFinanzas")) { try { const r = await state.supabase.from("fin_close_requests").select("id, requested_by").eq("status", "pendiente"); state.finPending = (r.data || []).some(x => x.requested_by !== state.me.id); } catch (e) { } }
       if (!can("verClientes")) state.view = can("admin") ? "admin" : "perfil";
+      // la primera persona de Dirección que abre una versión nueva la deja como "publicada": las pestañas viejas tienen que actualizar
+      if (can("admin") && state.remoteVersion && cmpVersion(APP_VERSION, state.remoteVersion) > 0) {
+        try { await db.setSetting("app_version", APP_VERSION); state.remoteVersion = APP_VERSION; state.codeStale = false; } catch (e) { }
+      }
       render();
       setSync("ok", "Conectado");
       clearInterval(state.versionTimer);
       state.versionTimer = setInterval(checkVersion, 60000);
+      renderUpdateBar();
     } catch (err) {
       $("#app").innerHTML = `<div class="splash"><div class="box"><h3>No se pudo cargar el sistema</h3><p>${esc(explainError(err))}</p><p class="muted" style="font-size:12px">Si es la primera vez: ¿corriste 01-modifica.sql en Supabase?</p><button class="btn" id="btnRetry">Reintentar</button> <button class="btn ghost" id="btnOut2">Salir</button></div></div>`;
       $("#btnRetry").addEventListener("click", afterLogin); $("#btnOut2").addEventListener("click", () => logout());
@@ -3942,7 +4112,7 @@
       }
       touchActivity(true); afterLogin();
     } else render();
-    startIdleWatch();
+    startIdleWatch(); startUpdateWatch();
   }
   // para pruebas y depuración desde la consola del navegador
   window.JEITO = { state, db, APP_VERSION, checkVersion, idleCheck };
