@@ -17,7 +17,7 @@
   /* ==========================================================================
      1. CONSTANTES Y ESTADO
      ========================================================================== */
-  const APP_VERSION = "1.15.1";
+  const APP_VERSION = "1.16.0";
 
   // Seguridad de la sesión
   const PASSWORD_MIN = 8;                       // largo mínimo de contraseña
@@ -655,6 +655,7 @@
         <div class="grid2">
           <div class="field"><label>Nombre *</label>${inp("first_name", c.first_name, "text", "required")}</div>
           <div class="field"><label>Apellido</label>${inp("last_name", c.last_name)}</div>
+          <div class="field"><label>WhatsApp del cliente</label>${inp("phone", c.phone, "tel", 'placeholder="+55 21 99999-9999" maxlength="30" autocomplete="off"')}<span class="help">Con código de país. Se usa para mandarle los mensajes desde Logística.</span></div>
           <div class="field"><label>País de origen</label><select name="origin_country" id="fCountry" ${editable ? "" : "disabled"}><option value="">—</option><optgroup label="Más frecuentes">${co.top.map(o => `<option value="${o.v}" ${o.v === c.origin_country ? "selected" : ""}>${esc(o.l)}</option>`).join("")}</optgroup><optgroup label="Todos">${co.rest.map(o => `<option value="${o.v}" ${o.v === c.origin_country ? "selected" : ""}>${esc(o.l)}</option>`).join("")}</optgroup></select>${c.origin_city ? `<span class="help">Ciudad cargada antes: ${esc(c.origin_city)}</span>` : ""}</div>
           <div class="field"><label>Idioma del itinerario</label>${sel("lang", Object.entries(LANGS).map(([v, l]) => ({ v, l })), c.lang || "pt", 'id="fLang"')}<span class="help">Se elige solo según el país; se puede cambiar.</span></div>
           <div class="field"><label>¿Cómo llegó?</label>${sel("source", [{ v: "", l: "—" }].concat(SOURCES.map(s => ({ v: s, l: s }))), c.source)}</div>
@@ -700,7 +701,7 @@
       foot.innerHTML = `<div class="rightside"><button class="btn" id="btnCancel">Cerrar</button></div>`; $("#btnCancel").addEventListener("click", () => closeDrawer());
     }
   }
-  const FIELD_LABELS = { first_name: "nombre", last_name: "apellido", origin_city: "ciudad", origin_country: "país", lang: "idioma", source: "medio", adults: "adultos", minors: "menores", minors_ages: "edades", arrival: "llegada", departure: "salida", hotel_zone: "hotel/zona", interests: "intereses", seller_id: "vendedor", lead_status: "estado", no_close_reason: "motivo", observations: "observaciones", deleted_at: "borrado" };
+  const FIELD_LABELS = { phone: "WhatsApp", first_name: "nombre", last_name: "apellido", origin_city: "ciudad", origin_country: "país", lang: "idioma", source: "medio", adults: "adultos", minors: "menores", minors_ages: "edades", arrival: "llegada", departure: "salida", hotel_zone: "hotel/zona", interests: "intereses", seller_id: "vendedor", lead_status: "estado", no_close_reason: "motivo", observations: "observaciones", deleted_at: "borrado" };
   function eventHTML(e) {
     const who = esc(userName(e.by_user));
     let txt;
@@ -722,7 +723,7 @@
     for (const [k, v] of fd.entries()) o[k] = typeof v === "string" ? v.trim() : v;
     o.adults = Math.max(0, parseInt(o.adults || "0", 10) || 0);
     o.minors = Math.max(0, parseInt(o.minors || "0", 10) || 0);
-    ["origin_country", "source", "minors_ages", "arrival", "departure", "interests", "seller_id", "no_close_reason", "observations", "last_name"].forEach(k => { if (o[k] === "") o[k] = k === "last_name" ? "" : null; });
+    ["origin_country", "source", "minors_ages", "arrival", "departure", "interests", "seller_id", "no_close_reason", "observations", "last_name", "phone"].forEach(k => { if (o[k] === "") o[k] = k === "last_name" ? "" : null; });
     if (o.lead_status !== "no_cerrado") o.no_close_reason = null;
     return o;
   }
@@ -2364,7 +2365,7 @@
       if (L.range === "hoy") tomorrow = await db.loadJobs(miamiToday(1), miamiToday(1));
     } catch (err) { c.innerHTML = `<div class="placeholder"><b>No se pudo cargar</b>${esc(explainError(err))}<br><br>¿Ya se corrió el SQL de la entrega 1.6 en Supabase?</div>`; return; }
     if (state.view !== "logi" || L.tab !== "board") return;
-    L.jobs = jobs;
+    L.jobs = jobs; L.prov = prov;
     const live = jobs.filter(j => !j.cancelled);
     const noDrv = live.filter(j => !j.driver_id), done = live.filter(j => j.status === "terminado"), probs = live.filter(j => j.problem_note && j.status !== "terminado");
     const tmNo = tomorrow.filter(j => !j.cancelled && !j.driver_id).length;
@@ -2395,10 +2396,104 @@
     $("#lgRoot").addEventListener("click", boardClick);
     $("#lgRoot").addEventListener("change", boardChange);
   }
+  // ---- mensajes de WhatsApp (cliente y chofer) ----
+  const MSG_T = {
+    pt: { loc: "pt-BR", tomorrow: "✨ Amanhã é dia de passeio!", today: "✨ Hoje é dia de passeio!", next: "✨ Seu próximo dia em Miami!", lead: "Abaixo, todas as informações do serviço e do seu motorista. 🚐",
+      people: ["pessoa", "pessoas"], pick: "Busca em", to: "Destino", flight: "Voo", arr: "chegada", dep: "partida", driver: "Motorista", vehicle: "Veículo", bye: "Qualquer dúvida, estamos à disposição.\nJeito Miami 💙", byProv: "com o fornecedor" },
+    es: { loc: "es-AR", tomorrow: "✨ ¡Mañana es día de paseo!", today: "✨ ¡Hoy es día de paseo!", next: "✨ ¡Tu próximo día en Miami!", lead: "Te dejamos toda la información del servicio y de tu chofer. 🚐",
+      people: ["persona", "personas"], pick: "Te buscamos en", to: "Destino", flight: "Vuelo", arr: "llegada", dep: "salida", driver: "Chofer", vehicle: "Vehículo", bye: "Cualquier duda, estamos a disposición.\nJeito Miami 💙", byProv: "con el proveedor" },
+    en: { loc: "en-US", tomorrow: "✨ Tomorrow is tour day!", today: "✨ Today is tour day!", next: "✨ Your next day in Miami!", lead: "Here is all the information about your service and your driver. 🚐",
+      people: ["person", "people"], pick: "Pick-up at", to: "Drop-off", flight: "Flight", arr: "arrival", dep: "departure", driver: "Driver", vehicle: "Vehicle", bye: "Any questions, we're here to help.\nJeito Miami 💙", byProv: "with the provider" }
+  };
+  function itemNameLang(x, lg) {
+    const o = x.transfer_id ? trfById(x.transfer_id) : x.service_id ? svcById(x.service_id) : null;
+    return (o && (lg === "pt" ? o.name_pt : lg === "en" ? o.name_en : o.name_es)) || x.name_es || "";
+  }
+  function vehText(v) { return v ? v.name + (v.plate ? " (" + v.plate + ")" : "") : ""; }
+  function msgDayText(day, loc) { const d = new Date(day + "T12:00:00"); const s = d.toLocaleDateString(loc, { weekday: "long", day: "numeric", month: "long" }); return s.charAt(0).toUpperCase() + s.slice(1); }
+  function clientMsg(cid, day) {
+    const cl = clientById(cid) || {}, lg = ["pt", "es", "en"].includes(cl.lang) ? cl.lang : "pt", T = MSG_T[lg], L = state.logi;
+    const jobs = (L.jobs || []).filter(x => !x.cancelled && String(x.client_id) === String(cid) && x.day === day);
+    const prov = (L.prov || []).filter(x => String(x.client_id) === String(cid) && x.day === day);
+    const all = jobs.concat(prov).sort((a, b) => String(a.time || "99").localeCompare(String(b.time || "99")));
+    const t = miamiToday(), head = day === addDays(t, 1) ? T.tomorrow : day === t ? T.today : T.next;
+    const pax = Math.max(0, ...all.map(x => Number(x.pax) || 0));
+    const drivers = Array.from(new Set(jobs.map(x => x.driver_id).filter(Boolean))), vehs = Array.from(new Set(jobs.map(x => x.vehicle_id).filter(Boolean)));
+    const perJob = drivers.length > 1 || vehs.length > 1;
+    const L1 = [head, T.lead, "", "📅 " + msgDayText(day, T.loc), "👤 " + fullName(cl)];
+    if (pax) L1.push("👥 " + pax + " " + (pax === 1 ? T.people[0] : T.people[1]));
+    all.forEach(x => {
+      L1.push("", "🕐 " + (x.time ? x.time + " · " : "") + itemNameLang(x, lg) + (x._prov ? " (" + T.byProv + ")" : ""));
+      if (x.pickup) L1.push("📍 " + T.pick + ": " + x.pickup);
+      if (x.dropoff) L1.push("🏁 " + T.to + ": " + x.dropoff);
+      const f = x._prov ? null : flightOf(L.flights, x.client_id, x.transfer_id, x.day);
+      if (f && (f.flight_no || f.airline || f.flight_time)) L1.push("✈️ " + T.flight + " " + [f.flight_no, f.airline].filter(Boolean).join(" · ") + (f.flight_time ? " · " + (flightDir(x.name_es) === "out" ? T.dep : T.arr) + " " + f.flight_time : ""));
+      if (perJob && !x._prov) { const d = driverById(x.driver_id), v = vehicleById(x.vehicle_id); if (d) L1.push("🚐 " + T.driver + ": " + d.name); if (v) L1.push("🚗 " + T.vehicle + ": " + vehText(v)); }
+    });
+    if (!perJob && jobs.length) { const d = driverById(drivers[0]), v = vehicleById(vehs[0]); L1.push(""); if (d) L1.push("🚐 " + T.driver + ": " + d.name); if (v) L1.push("🚗 " + T.vehicle + ": " + vehText(v)); }
+    L1.push("", T.bye);
+    return { text: L1.join("\n"), phone: cl.phone || "", lang: lg, missing: { driver: jobs.some(x => !x.driver_id), vehicle: jobs.some(x => !x.vehicle_id) } };
+  }
+  function driverMsg(cid, day, driverId) {
+    const cl = clientById(cid) || {}, L = state.logi, d = driverById(driverId) || {};
+    const jobs = (L.jobs || []).filter(x => !x.cancelled && String(x.client_id) === String(cid) && x.day === day && x.driver_id === driverId).sort((a, b) => String(a.time || "99").localeCompare(String(b.time || "99")));
+    const out = ["🚐 Servicio Jeito Miami", "📅 " + msgDayText(day, "es-AR"), ""];
+    jobs.forEach(x => {
+      out.push("🕐 " + (x.time || "sin hora") + " · " + x.name_es, "👤 " + fullName(cl) + " (Nº " + (cl.number || "—") + ") · " + x.pax + " pax");
+      if (x.pickup) out.push("📍 Recoger en: " + x.pickup);
+      if (x.dropoff) out.push("🏁 Llevar a: " + x.dropoff);
+      const f = flightOf(L.flights, x.client_id, x.transfer_id, x.day); if (f && (f.flight_no || f.airline || f.flight_time)) out.push("✈️ Vuelo " + [f.flight_no, f.airline].filter(Boolean).join(" · ") + (f.flight_time ? " · " + (flightDir(x.name_es) === "out" ? "sale" : "llega") + " " + f.flight_time : ""));
+      const v = vehicleById(x.vehicle_id); if (v) out.push("🚗 Vehículo: " + vehText(v));
+      if (x.note_driver) out.push("📝 " + x.note_driver);
+      out.push("");
+    });
+    if (cl.phone) out.push("📞 WhatsApp del cliente: " + cl.phone);
+    out.push("Cualquier cambio, avisá por acá. ¡Gracias!");
+    return { text: out.join("\n"), phone: d.phone || "", jobs };
+  }
+  function waDigits(p) { const n = String(p || "").replace(/\D/g, ""); return n.length >= 8 && n.length <= 15 ? n : ""; }
+  function openMsgModal(cid, day, jid) {
+    const L = state.logi, cl = clientById(cid) || {}, ed = can("editarLogistica");
+    const jobsDay = (L.jobs || []).filter(x => !x.cancelled && String(x.client_id) === String(cid) && x.day === day);
+    const job = jobsDay.find(x => x.id === jid) || jobsDay[0] || null;
+    const drvs = Array.from(new Set(jobsDay.map(x => x.driver_id).filter(Boolean)));
+    let tab = "cli", drv = job && job.driver_id ? job.driver_id : drvs[0] || null;
+    const draw = () => {
+      const m = tab === "cli" ? clientMsg(cid, day) : drv ? driverMsg(cid, day, drv) : null;
+      const sent = tab === "cli" ? jobsDay.map(x => x.msg_client_at).filter(Boolean).sort().pop() : m ? m.jobs.map(x => x.msg_driver_at).filter(Boolean).sort().pop() : null;
+      $("#modal .box").innerHTML = `<div class="tg-head"><div><h3>Mensaje de WhatsApp</h3><p>${esc(fullName(cl))} · Nº ${esc(cl.number || "—")} · ${esc(dayLong(day))}</p></div><button type="button" class="x" id="mX" title="Cerrar">×</button></div>
+        <div class="subtabs msg-tabs"><button data-mt="cli" class="${tab === "cli" ? "on" : ""}">Al cliente${cl.lang ? ` <span class="lang">${esc(String(cl.lang).toUpperCase())}</span>` : ""}</button><button data-mt="drv" class="${tab === "drv" ? "on" : ""}" ${drvs.length ? "" : "disabled title=\"Todavía no tiene chofer asignado\""}>Al chofer</button>
+          ${tab === "drv" && drvs.length > 1 ? `<select id="msgDrv">${drvs.map(id => `<option value="${id}" ${id === drv ? "selected" : ""}>${esc((driverById(id) || {}).name || "Chofer")}</option>`).join("")}</select>` : ""}</div>
+        ${m ? `${tab === "cli" && (m.missing.driver || m.missing.vehicle) ? `<div class="lg-alert">⚠️ Falta asignar ${[m.missing.driver ? "el chofer" : "", m.missing.vehicle ? "el vehículo" : ""].filter(Boolean).join(" y ")}: el mensaje sale sin ese dato.</div>` : ""}
+        <textarea id="msgText" class="msg-text" rows="16">${esc(m.text)}</textarea>
+        <div class="msg-foot"><div class="field" style="margin:0;flex:1 1 220px"><label>Destino (WhatsApp ${tab === "cli" ? "del cliente" : "del chofer"})</label><input id="msgTo" type="tel" value="${esc(m.phone)}" placeholder="+55 21 99999-9999"></div>
+          <div class="msg-acts">${sent ? `<span class="msg-ok">✓ enviado ${esc(fmtDate(sent.slice(0, 10)))} ${esc(hhmmMiami(sent))}</span>` : ""}<button type="button" class="btn" id="msgCopy">Copiar</button><button type="button" class="btn msg-send" id="msgSend">Enviar por WhatsApp</button></div></div>
+        ${tab === "cli" && !m.phone ? `<p class="help" style="margin:6px 0 0">El cliente no tiene WhatsApp en su ficha. Si lo escribís acá, queda guardado en la ficha al enviar.</p>` : ""}
+        ${tab === "drv" && !m.phone ? `<p class="help" style="margin:6px 0 0">El chofer no tiene teléfono cargado (Choferes y flota). Podés escribirlo acá para este envío.</p>` : ""}` : `<div class="empty">Todavía no tiene chofer asignado.</div>`}`;
+      $("#mX").addEventListener("click", closeModal);
+      $$("[data-mt]").forEach(b => b.addEventListener("click", () => { if (b.disabled) return; tab = b.dataset.mt; draw(); }));
+      if ($("#msgDrv")) $("#msgDrv").addEventListener("change", e => { drv = e.target.value; draw(); });
+      if (!m) return;
+      $("#msgCopy").addEventListener("click", async () => { const t = $("#msgText").value; try { await navigator.clipboard.writeText(t); toast("Mensaje copiado.", "ok"); } catch (e) { $("#msgText").select(); document.execCommand("copy"); toast("Mensaje copiado.", "ok"); } });
+      $("#msgSend").addEventListener("click", async () => {
+        const to = waDigits($("#msgTo").value), t = $("#msgText").value;
+        if (!to) { toast("Escribí el WhatsApp con código de país (ej.: +55 21 99999-9999).", "bad"); $("#msgTo").focus(); return; }
+        window.open("https://wa.me/" + to + "?text=" + encodeURIComponent(t), "_blank", "noopener");
+        if (!ed) return;
+        try {
+          if (tab === "cli" && !cl.phone && $("#msgTo").value.trim() && cl.id) { const saved = await db.updateClient(cl.id, cl.updated_at, { phone: $("#msgTo").value.trim() }); Object.assign(cl, saved); }
+          const now = new Date().toISOString(), list = tab === "cli" ? jobsDay : m.jobs, f = tab === "cli" ? "msg_client_at" : "msg_driver_at";
+          for (const x of list) { const sv = await db.saveRow("ops_jobs", x, { [f]: now }); Object.assign(x, sv); }
+          toast("Listo: quedó marcado como enviado.", "ok"); draw(); if (state.view === "logi" && L.tab === "board") renderBoard();
+        } catch (err) { toast(explainError(err), "bad"); }
+      });
+    };
+    openModal(`<div class="empty">…</div>`); $("#modal .box").classList.add("wide", "msg-box"); draw();
+  }
   function clientLabel(id) { const cl = clientById(id); return cl ? fullName(cl) + " (Nº " + cl.number + ")" : "Cliente"; }
   function jobRowHTML(j, ed) {
     const cl = clientById(j.client_id) || {};
-    const cli = `<td>${esc(fullName(cl) || "—")}<span class="sub">Nº ${esc(cl.number || "—")}</span></td>`;
+    const cli = `<td class="lg-cli">${esc(fullName(cl) || "—")}<span class="sub">Nº ${esc(cl.number || "—")}</span>${j.cancelled ? "" : msgBtnHTML(j)}</td>`;
     if (j._prov) return `<tr class="prov"><td class="time">${esc(j.time || "")}</td><td><b>${esc(j.name_es)}</b><span class="sub">paseo · lo hace el proveedor</span></td>${cli}<td class="r">${j.pax}</td><td colspan="4" class="sub">${esc(((state.cat && provById(((state.cat.offers || []).find(o => o.id === j.offer_id) || {}).provider_id)) || {}).name || "El proveedor")} se encarga</td><td><span class="tag t-prov">Proveedor</span></td></tr>`;
     const st = jobState(j), F = state.fleet, dis = ed && !j.cancelled ? "" : "disabled";
     const drvOpts = `<option value="">Elegir chofer…</option>` + F.drivers.filter(d => d.active || d.id === j.driver_id).map(d => { const p = driverProblem(d, j.day); return `<option value="${d.id}" ${d.id === j.driver_id ? "selected" : ""} ${p && d.id !== j.driver_id ? "disabled" : ""}>${esc(d.name)}${p ? " (" + p + ")" : ""}</option>`; }).join("");
@@ -2410,13 +2505,21 @@
       <td>${ed && !j.cancelled ? `<select class="s ${j.driver_id ? "" : "empty"}" data-f="driver_id" ${dis}>${drvOpts}</select>` : esc((driverById(j.driver_id) || {}).name || "—")}</td>
       <td>${ed && !j.cancelled ? `<select class="s" data-f="vehicle_id" ${dis}>${vehOpts}</select>` : esc(veh ? veh.name : "—")}${cap}${rentTxt}</td>
       <td class="r">${ed && !j.cancelled ? `<input class="s money" inputmode="decimal" data-f="driver_pay" value="${j.driver_pay == null ? "" : Number(j.driver_pay)}" placeholder="—">` : money(j.driver_pay)}</td>
-      <td><span class="tag ${st.cls}">${esc(st.label)}</span>${j.note_driver ? `<span class="sub">📝 con nota</span>` : ""}</td></tr>`;
+      <td><span class="tag ${st.cls}">${esc(st.label)}</span>${j.note_driver ? `<span class="sub">📝 con nota</span>` : ""}</td>
+</tr>`;
+  }
+  // botón "Mensaje": arma el WhatsApp para el cliente (todo su día) y para el chofer
+  function msgBtnHTML(j) {
+    const sib = (state.logi.jobs || []).filter(x => !x.cancelled && String(x.client_id) === String(j.client_id) && x.day === j.day);
+    const sent = sib.map(x => x.msg_client_at).filter(Boolean).sort().pop();
+    return `<button type="button" class="btn sm msg-btn" title="Mensaje de WhatsApp para el cliente y el chofer" data-msg="${esc(String(j.client_id))}|${esc(j.day)}|${esc(j._prov ? "" : j.id)}">💬 Mensaje</button>${sent ? `<span class="msg-ok" title="Mensaje al cliente enviado">✓ ${esc(hhmmMiami(sent))}</span>` : ""}`;
   }
   async function boardClick(e) {
     if (state.view !== "logi" || state.logi.tab !== "board") return;
     const ack = e.target.closest("[data-ack]");
     if (ack) { const j = state.logi.jobs.find(x => x.id === ack.dataset.ack); if (j) await saveJob(j, { change_pending: false }, "Listo."); return; }
     const op = e.target.closest("[data-open]"); if (op) return openJob(op.dataset.open);
+    const mb = e.target.closest("[data-msg]"); if (mb) { const [cid, day, jid] = mb.dataset.msg.split("|"); return openMsgModal(cid, day, jid); }
     if (e.target.closest("select,input,button,a")) return;
     const tr = e.target.closest("tr.row[data-id]"); if (tr) openJob(tr.dataset.id);
   }

@@ -521,6 +521,17 @@
   .fn-split b{display:block;font-size:16px;margin-top:3px;font-variant-numeric:tabular-nums;white-space:nowrap}
   .fn-split em{font-style:normal;font-size:11px;color:rgba(255,255,255,.62)}
   .sum .l>span:last-child,.sum .l>b:last-child{white-space:nowrap;padding-left:10px}
+  /* Mensajes de WhatsApp */
+  .msg-box .tg-head{display:flex;align-items:flex-start;gap:10px;margin-bottom:10px} .msg-box .tg-head h3{margin:0 0 2px} .modal .box.msg-box .tg-head p{margin:0;font-size:12.5px}
+  .msg-box .tg-head .x{margin-left:auto;background:none;border:0;font-size:24px;cursor:pointer;color:var(--muted);line-height:1;padding:0 4px}
+  .lg-cli .msg-btn{margin-top:6px;display:inline-flex}
+  .msg-btn{white-space:nowrap} .msg-ok{display:block;font-size:11px;font-weight:700;color:var(--ok);margin-top:3px;white-space:nowrap}
+  .msg-tabs{margin:2px 0 10px} .msg-tabs button[disabled]{opacity:.45;cursor:not-allowed} .msg-tabs select{border:1px solid var(--line-2);border-radius:8px;padding:6px 8px}
+  .msg-text{width:100%;border:1px solid var(--line-2);border-radius:12px;padding:12px 14px;font:inherit;font-size:13.5px;line-height:1.5;background:#FBFCFD;resize:vertical;min-height:300px}
+  .msg-foot{display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end;margin-top:10px}
+  .msg-acts{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-left:auto} .msg-acts .msg-ok{display:inline;margin:0 4px 0 0}
+  .btn.msg-send{background:#1F8A4C;border-color:#1F8A4C;color:#fff} .btn.msg-send:hover{background:#18723E}
+  @media (max-width:600px){ .msg-acts{width:100%} .msg-acts .btn{flex:1} .msg-text{min-height:260px} }
   /* Datos del vuelo en traslados de aeropuerto */
   .it-row .c-fl{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:8px;align-items:center;background:#F3F7FD;border:1px solid #DCE6F5;border-radius:10px;padding:8px 10px;font-size:12.5px}
   .it-row .c-fl .fl-ic{color:var(--navy);font-size:15px} .it-row .c-fl b{color:var(--navy);margin-right:2px}
@@ -762,8 +773,8 @@
 <!-- Librería de Supabase (conexión a la base). Se carga antes que la app. -->
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
 <!-- Dirección y clave pública del proyecto Supabase (editar UNA vez). -->
-<script src="config.js?v=1.15.1"></script>
+<script src="config.js?v=1.16.0"></script>
 <!-- Toda la lógica del sistema. -->
-<script src="app.js?v=1.15.1"></script>
+<script src="app.js?v=1.16.0"></script>
 </body>
 </html>
