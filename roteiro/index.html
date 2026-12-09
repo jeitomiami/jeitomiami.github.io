@@ -93,6 +93,7 @@
   .card.sm .im{aspect-ratio:auto;width:86px;flex:0 0 auto;min-height:86px}.card.sm .im::after{display:none}
   .card.sm .tx{padding:10px 12px;align-self:center}.card.sm .tm{display:none}
   .card:not(.sm) .t2{display:none}
+  .card .fl{display:inline-block;margin-top:6px;font-size:12.5px;font-weight:600;color:#0B2547;background:#E8EFFB;border-radius:8px;padding:4px 9px}
   .i-transfer{background:linear-gradient(160deg,#41546F,#0B2547)!important}.i-park{background:linear-gradient(160deg,#F2A65A,#C2477B)!important}
   .i-boat{background:linear-gradient(160deg,#4FC3E0,#0E6BA8)!important}.i-shop{background:linear-gradient(160deg,#E4B472,#BC873C)!important}
   .i-food{background:linear-gradient(160deg,#E57A5A,#9E2B3C)!important}.i-nature{background:linear-gradient(160deg,#5FA88A,#1F5D4A)!important}
@@ -140,7 +141,7 @@
       adults: ["adulto", "adultos"], minors: ["criança", "crianças"], days: ["dia", "dias"], nights: ["noite", "noites"], infants: ["bebê", "bebês"], infFree: "sem custo",
       soon: ["Falta {n} dia para a sua viagem", "Faltam {n} dias para a sua viagem"], startsToday: "Sua viagem começa hoje!", during: "Você está em Miami · dia {x} de {y}", today: "HOJE",
       choose: "Preparamos estas opções para você · toque para comparar", option: "Opção", hotel: "Hospedagem", plan: "Dia a dia", free: "☀️ Dia livre para aproveitar", day: "DIA",
-      total: "Valor total", totalOf: "Valor total · {o}", per: "para {p}", adj: "Ajuste / desconto", pix: "pagando por Pix",
+      total: "Valor total", totalOf: "Valor total · {o}", per: "para {p}", adj: "Ajuste / desconto", pix: "pagando por Pix", fl: "Voo", flIn: "chegada", flOut: "partida",
       waWant: "Quero esta opção", waWant1: "Quero confirmar", waSub: "Abre o WhatsApp com a mensagem pronta", waTalk: "Falar com a Jeito", waTalkSub: "Dúvidas sobre o seu roteiro",
       mHi: "Olá! ", mWho: "Sou {n} (cliente nº {c}). ", mWhoAnon: "Cliente nº {c}. ", mWant: "Quero confirmar a opção “{o}” do meu roteiro em Miami.", mWant1: "Quero confirmar o meu roteiro em Miami.", mTalk: "Tenho uma dúvida sobre o meu roteiro em Miami.",
       foot: "Valores em dólares americanos (US$), sujeitos a disponibilidade.", upd: "Atualizado em {d}",
@@ -150,7 +151,7 @@
       adults: ["adulto", "adultos"], minors: ["menor", "menores"], days: ["día", "días"], nights: ["noche", "noches"], infants: ["bebé", "bebés"], infFree: "sin cargo",
       soon: ["Falta {n} día para tu viaje", "Faltan {n} días para tu viaje"], startsToday: "¡Tu viaje empieza hoy!", during: "Estás en Miami · día {x} de {y}", today: "HOY",
       choose: "Preparamos estas opciones para ti · toca para comparar", option: "Opción", hotel: "Alojamiento", plan: "Día por día", free: "☀️ Día libre para disfrutar", day: "DÍA",
-      total: "Valor total", totalOf: "Valor total · {o}", per: "para {p}", adj: "Ajuste / descuento", pix: "pagando por Pix",
+      total: "Valor total", totalOf: "Valor total · {o}", per: "para {p}", adj: "Ajuste / descuento", pix: "pagando por Pix", fl: "Vuelo", flIn: "llegada", flOut: "salida",
       waWant: "Quiero esta opción", waWant1: "Quiero confirmar", waSub: "Abre WhatsApp con el mensaje listo", waTalk: "Hablar con Jeito", waTalkSub: "Dudas sobre tu itinerario",
       mHi: "¡Hola! ", mWho: "Soy {n} (cliente nº {c}). ", mWhoAnon: "Cliente nº {c}. ", mWant: "Quiero confirmar la opción “{o}” de mi itinerario en Miami.", mWant1: "Quiero confirmar mi itinerario en Miami.", mTalk: "Tengo una duda sobre mi itinerario en Miami.",
       foot: "Valores en dólares estadounidenses (US$), sujetos a disponibilidad.", upd: "Actualizado el {d}",
@@ -160,7 +161,7 @@
       adults: ["adult", "adults"], minors: ["child", "children"], days: ["day", "days"], nights: ["night", "nights"], infants: ["infant", "infants"], infFree: "free",
       soon: ["{n} day until your trip", "{n} days until your trip"], startsToday: "Your trip starts today!", during: "You're in Miami · day {x} of {y}", today: "TODAY",
       choose: "We prepared these options for you · tap to compare", option: "Option", hotel: "Accommodation", plan: "Day by day", free: "☀️ Free day to enjoy", day: "DAY",
-      total: "Total price", totalOf: "Total price · {o}", per: "for {p}", adj: "Adjustment / discount", pix: "paying by Pix",
+      total: "Total price", totalOf: "Total price · {o}", per: "for {p}", adj: "Adjustment / discount", pix: "paying by Pix", fl: "Flight", flIn: "arrival", flOut: "departure",
       waWant: "I want this option", waWant1: "Confirm my trip", waSub: "Opens WhatsApp with the message ready", waTalk: "Talk to Jeito", waTalkSub: "Questions about your itinerary",
       mHi: "Hi! ", mWho: "I'm {n} (client no. {c}). ", mWhoAnon: "Client no. {c}. ", mWant: "I'd like to confirm the “{o}” option of my Miami itinerary.", mWant1: "I'd like to confirm my Miami itinerary.", mTalk: "I have a question about my Miami itinerary.",
       foot: "Prices in US dollars (US$), subject to availability.", upd: "Updated on {d}",
@@ -299,6 +300,16 @@
     var kd = kindOf(i), list = [safeImg(i.image), sitePhoto(i)].filter(Boolean);
     return { big: list.length > 0, html: '<div class="im' + (list.length ? "" : " i-" + kd) + '" data-k="' + kd + '">' + (list.length ? '<img src="' + esc(list[0]) + '" data-alt="' + esc(list.slice(1).join("|")) + '" alt="" loading="lazy" decoding="async">' : art(kd)) + (i.time ? '<span class="tm">' + esc(String(i.time).slice(0, 5)) + "</span>" : "") + "</div>" };
   }
+  // vuelo del traslado de aeropuerto: mismo día y mismo traslado (o el único traslado de ese día)
+  var AIR = /aeropuerto|aeroporto|airport|\b(MIA|FLL|PBI|MCO)\b/i;
+  function flOut(n) { n = String(n || ""); var k = n.indexOf("→"); return k >= 0 && AIR.test(n.slice(k + 1)) && !AIR.test(n.slice(0, k)); }
+  function flightFor(i, dayItems) {
+    var fs = (D.flights || []).filter(function (f) { return f.day === i.day; }); if (!fs.length) return null;
+    var m = fs.filter(function (f) { return (f.names || []).indexOf(i.name) >= 0; });
+    if (m.length) return m[0];
+    var tr = dayItems.filter(function (x) { return x.kind === "transfer" && AIR.test(String(x.name || "")); });
+    return tr.length === 1 && fs.length === 1 && tr[0] === i ? fs[0] : null;
+  }
   function bodyHTML() {
     var c = ctx(), t = c.t, opts = D.options, o = opts[sel] || opts[0], days = daysOf(o), byDay = {};
     (o.items || []).forEach(function (i) { (byDay[i.day] = byDay[i.day] || []).push(i); });
@@ -320,6 +331,7 @@
         var b = imgBox(i);
         h += '<div class="card rv' + (b.big ? "" : " sm") + '">' + b.html + '<div class="tx">' + (i.time ? '<div class="t2">' + esc(String(i.time).slice(0, 5)) + "</div>" : "") + '<div class="nm">' + esc(i.name) + "</div>" + (i.desc ? '<div class="ds">' + esc(i.desc) + "</div>" : "");
         if (i.pax && i.pax.i) h += '<div class="ds">' + esc(plural(i.pax.i, t.infants) + " " + t.infFree) + "</div>";
+        if (i.kind === "transfer") { var fl = flightFor(i, l); if (fl) h += '<div class="fl">✈ ' + esc(t.fl + " " + [fl.number, fl.airline].filter(Boolean).join(" · ") + (fl.time ? (fl.number || fl.airline ? " · " : "") + (flOut(i.name) ? t.flOut : t.flIn) + " " + fl.time : "")) + "</div>"; }
         if (o.show_prices && i.price != null) h += '<div class="pr">' + esc(c.money(i.price)) + "</div>";
         h += "</div></div>";
       });
