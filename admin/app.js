@@ -17,7 +17,7 @@
   /* ==========================================================================
      1. CONSTANTES Y ESTADO
      ========================================================================== */
-  const APP_VERSION = "1.13.0";
+  const APP_VERSION = "1.14.0";
 
   // Seguridad de la sesión
   const PASSWORD_MIN = 8;                       // largo mínimo de contraseña
@@ -1101,7 +1101,7 @@
           return `<div class="vals lg-svc sv-veh"><label class="toggle"><input type="checkbox" name="with_vehicle" ${on ? "checked" : ""} ${dis}> <b>Incluye auto o van de Jeito</b> <span class="muted">· al armar el itinerario se suma el vehículo según cuántos van, y pasa a Logística</span></label>
             <div id="sfDrive" ${on ? "" : "hidden"}>${tiers.length ? `<div class="tablewrap"><table class="sv-vt"><thead><tr><th></th>${tiers.map((t, k) => `<th>${k === 0 && tiers.length > 1 ? "Auto" : k === tiers.length - 1 && tiers.length > 1 ? "Van" : "Vehículo"}<small>${t.pax_from} a ${t.pax_to}</small></th>`).join("")}</tr></thead><tbody>
               ${row("Precio del vehículo al cliente", "US$ · valores de " + esc(periodLabel(P.month)), "data-vprice", t => { const pp = lt ? trfPrice(lt.id, t.id, P.month) : null; return pp && pp.price; }, "pub")}
-              ${costs ? row("Alquiler", "a la rentadora (empresa de Lautaro)", "data-rent", t => rate(t, "rent_amount")) + row("Chofer", "pago por hacer la experiencia", "data-dpay", t => rate(t, "amount")) + row("Combustible estimado", "si se carga la nafta real, se usa la real", "data-fuel", t => rate(t, "fuel_amount")) : ""}
+              ${costs ? row("Alquiler", "a la rentadora (empresa de Lautaro)", "data-rent", t => rate(t, "rent_amount")) + row("Chofer", "pago por hacer la experiencia", "data-dpay", t => rate(t, "amount")) + row("Combustible estimado", "si se carga la nafta real, se usa la real", "data-fuel", t => rate(t, "fuel_amount")) + row("Peajes estimados", "si se carga el peaje real, se usa el real", "data-toll", t => rate(t, "toll_amount")) : ""}
             </tbody></table></div>
             <p class="help" style="margin:8px 0 0">Los tramos (cuántos van en auto y cuántos en van) se cambian en <b>Traslados → Tramos de pasajeros</b>.${costs ? " El costo de venta (por experiencia) se carga en cada vendedor, en Administración." : ""}</p>
             ${costs ? `<div class="sv-ex" id="sfEx"></div>` : ""}` : `<div class="muted" style="margin-top:10px">No hay tramos de pasajeros. Cargalos en Traslados → “Tramos de pasajeros”.</div>`}</div></div>`;
@@ -1170,8 +1170,8 @@
       if (iAge != null && !(iAge >= 0 && iAge < mAge)) { toast("La edad de bebé tiene que ser menor que la de menor.", "bad"); f.infant_age_max.focus(); return; }
       const svcFields = { minor_age_max: mAge, infant_age_max: iAge, name_es: f.name_es.value.trim(), name_pt: t("name_pt"), name_en: t("name_en"), service_type_id: f.service_type_id.value || null, zone_id: f.zone_id.value || null, default_time: times[0] || null, time_options: times.length > 1 ? times : null, duration: t("duration"), desc_es: t("desc_es"), desc_pt: t("desc_pt"), desc_en: t("desc_en"), notes: t("notes") };
       const allYear = f.all_year && f.all_year.checked;
-      const wv = !!(f.with_vehicle && f.with_vehicle.checked), veh = { vprice: {}, dpay: {}, rent: {}, fuel: {} };
-      for (const [k, lbl] of [["vprice", "El precio del vehículo"], ["dpay", "El pago al chofer"], ["rent", "El alquiler"], ["fuel", "El combustible"]]) {
+      const wv = !!(f.with_vehicle && f.with_vehicle.checked), veh = { vprice: {}, dpay: {}, rent: {}, fuel: {}, toll: {} };
+      for (const [k, lbl] of [["vprice", "El precio del vehículo"], ["dpay", "El pago al chofer"], ["rent", "El alquiler"], ["fuel", "El combustible"], ["toll", "El peaje"]]) {
         for (const inp of $$("[data-" + k + "]", f)) { const n = numOrNull(inp.value); if (Number.isNaN(n)) { toast(lbl + " tiene que ser un número.", "bad"); inp.focus(); return; } veh[k][inp.dataset[k]] = n; }
       }
       const btn = $("button[type=submit]", f); btn.disabled = true;
@@ -1212,6 +1212,7 @@
     for (const [tierId, amount] of Object.entries(veh.dpay)) await saveRate({ transfer_id: lt.id, tier_id: tierId }, amount);
     for (const [tierId, amount] of Object.entries(veh.rent)) await saveRate({ transfer_id: lt.id, tier_id: tierId }, amount, "rent_amount");
     for (const [tierId, amount] of Object.entries(veh.fuel)) await saveRate({ transfer_id: lt.id, tier_id: tierId }, amount, "fuel_amount");
+    for (const [tierId, amount] of Object.entries(veh.toll)) await saveRate({ transfer_id: lt.id, tier_id: tierId }, amount, "toll_amount");
     await saveTrfPrices(lt.id, ym, veh.vprice, allYear);
   }
   // ejemplo en vivo en la ficha: cuánto paga el cliente, cuánto cuesta y cuánto queda, en auto y en van
@@ -1223,7 +1224,7 @@
     const coms = state.comRates ? Object.values(state.comRates).filter(x => x > 0) : [], com = coms.length ? Math.max.apply(null, coms) : 0;
     el.innerHTML = tiersActive().map((t, k, all) => {
       const px = t.pax_to, veh = k === 0 && all.length > 1 ? "auto" : k === all.length - 1 && all.length > 1 ? "van" : "vehículo";
-      const pub = get("vprice", t.id) + px * pa, cost = px * aa + get("rent", t.id) + get("dpay", t.id) + get("fuel", t.id) + com, g = pub - cost;
+      const pub = get("vprice", t.id) + px * pa, cost = px * aa + get("rent", t.id) + get("dpay", t.id) + get("fuel", t.id) + get("toll", t.id) + com, g = pub - cost;
       return `<div class="sv-exr"><b>Ejemplo: ${px} adultos en ${veh}</b><span>cliente ${money(pub)} · costos ${money(cost)}${com ? " (con venta " + money(com) + ")" : ""}</span><b class="${g < 0 ? "neg" : "pos"}">ganancia ${money(g)}${pub > 0 ? " · " + Math.round(g / pub * 100) + "%" : ""}</b></div>`;
     }).join("");
   }
@@ -1327,13 +1328,13 @@
     });
   }
 
-  const AUDIT_LABELS = { name: "nombre", currency: "moneda", payment_method: "forma de pago", payment_details: "datos de pago", conditions: "condiciones", notes: "notas", active: "activo", name_es: "nombre ES", name_pt: "nombre PT", name_en: "nombre EN", desc_es: "descripción ES", desc_pt: "descripción PT", desc_en: "descripción EN", service_type_id: "tipo", zone_id: "zona", default_time: "horario", duration: "duración", pax_from: "desde", pax_to: "hasta", price: "precio", minor_age_max: "menor hasta", infant_age_max: "bebé hasta", public_adult: "público adulto", public_minor: "público menor", agency_adult: "agencia adulto", agency_minor: "agencia menor", amount: "pago al chofer", rent_amount: "alquiler del auto", time_options: "horarios", jeito_drives: "lo lleva Jeito", image_url: "foto" };
+  const AUDIT_LABELS = { name: "nombre", currency: "moneda", payment_method: "forma de pago", payment_details: "datos de pago", conditions: "condiciones", notes: "notas", active: "activo", name_es: "nombre ES", name_pt: "nombre PT", name_en: "nombre EN", desc_es: "descripción ES", desc_pt: "descripción PT", desc_en: "descripción EN", service_type_id: "tipo", zone_id: "zona", default_time: "horario", duration: "duración", pax_from: "desde", pax_to: "hasta", price: "precio", minor_age_max: "menor hasta", infant_age_max: "bebé hasta", public_adult: "público adulto", public_minor: "público menor", agency_adult: "agencia adulto", agency_minor: "agencia menor", amount: "pago al chofer", rent_amount: "alquiler del auto", fuel_amount: "combustible estimado", toll_amount: "peajes estimados", time_options: "horarios", jeito_drives: "lo lleva Jeito", image_url: "foto" };
   function auditVal(k, x) {
     if (x == null || x === "") return "—";
     if (k === "active") return x ? "sí" : "no";
     if (k === "service_type_id") return typeName(x) || "—";
     if (k === "zone_id") return zoneName(x) || "—";
-    if (/^(public|agency)_/.test(k) || k === "price" || k === "amount" || k === "rent_amount") return money(x);
+    if (/^(public|agency)_/.test(k) || k === "price" || k === "amount" || k === "rent_amount" || k === "fuel_amount" || k === "toll_amount") return money(x);
     if (Array.isArray(x)) return x.join(" · ");
     if (k === "jeito_drives") return x ? "sí" : "no";
     if (k === "image_url") return "foto nueva";
@@ -1387,7 +1388,7 @@
   function trfCostEst(x) {
     const tier = tiersActive().find(t => (x.pax || 0) >= t.pax_from && (x.pax || 0) <= t.pax_to); if (!tier) return null;
     const r = rateFor({ transfer_id: x.transfer_id, tier_id: tier.id }); if (!r) return null;
-    return { drv: Number(r.amount) || 0, rent: Number(r.rent_amount) || 0, fuel: Number(r.fuel_amount) || 0, total: (Number(r.amount) || 0) + (Number(r.rent_amount) || 0) + (Number(r.fuel_amount) || 0) };
+    return { drv: Number(r.amount) || 0, rent: Number(r.rent_amount) || 0, fuel: Number(r.fuel_amount) || 0, toll: Number(r.toll_amount) || 0, total: (Number(r.amount) || 0) + (Number(r.rent_amount) || 0) + (Number(r.fuel_amount) || 0) + (Number(r.toll_amount) || 0) };
   }
   function countsFor(w, rules) {
     let a = Number(w.adults) || 0, m = 0, i = 0;
@@ -1628,7 +1629,7 @@
         ${isT ? `<div class="c-pr"><label>Precio</label><input inputmode="decimal" data-i="total_price" value="${x.total_price == null ? "" : Number(x.total_price)}" ${dis}></div><div class="c-pr"></div>`
         : `<div class="c-pr"><label>Adulto</label><input inputmode="decimal" data-i="public_adult" value="${x.public_adult == null ? "" : Number(x.public_adult)}" ${dis}></div>
         <div class="c-pr"><label>Menor</label><input inputmode="decimal" data-i="public_minor" value="${x.public_minor == null ? "" : Number(x.public_minor)}" ${dis}></div>`}
-        <div class="c-sub"><label>Subtotal</label><b>${money(pub)}</b>${showCost ? (isT ? (cost == null ? `<small>chofer propio · sin costos cargados</small>` : `<small title="chofer ${money(trfCostEst(x).drv)} · alquiler ${money(trfCostEst(x).rent)} · combustible ${money(trfCostEst(x).fuel)}">costo est. ${money(cost)} · <span class="${pub - cost < 0 ? "neg" : "pos"}">gan. ${money(pub - cost)}</span></small>`) : `<small>costo ${cost == null ? "—" : money(cost)} · <span class="${pub - (cost || 0) < 0 ? "neg" : "pos"}">gan. ${money(pub - (cost || 0))}</span></small>`) : ""}</div>
+        <div class="c-sub"><label>Subtotal</label><b>${money(pub)}</b>${showCost ? (isT ? (cost == null ? `<small>chofer propio · sin costos cargados</small>` : `<small title="chofer ${money(trfCostEst(x).drv)} · alquiler ${money(trfCostEst(x).rent)} · combustible ${money(trfCostEst(x).fuel)} · peajes ${money(trfCostEst(x).toll)}">costo est. ${money(cost)} · <span class="${pub - cost < 0 ? "neg" : "pos"}">gan. ${money(pub - cost)}</span></small>`) : `<small>costo ${cost == null ? "—" : money(cost)} · <span class="${pub - (cost || 0) < 0 ? "neg" : "pos"}">gan. ${money(pub - (cost || 0))}</span></small>`) : ""}</div>
         <div class="c-x">${ed ? `<button class="btn sm ghost danger" data-act="delitem" title="Quitar">✕</button>` : ""}</div></div>`;
     };
     html += `<div class="card it-sec"><h3 class="t">Día por día${ed && W.items.length ? `<button class="btn sm" id="itRefresh" title="Trae los valores actuales de Proveedores y Traslados">↻ Actualizar precios del catálogo</button>` : ""}</h3><div class="pad">`;
@@ -1661,7 +1662,7 @@
       <div class="l big"><span>Total</span><span>${money(total)}</span></div>
       ${fx && !Number.isNaN(fx) ? `<div class="l pix"><span>Pagando por Pix (${String(fx).replace(".", ",")})</span><b>R$ ${Math.round(total * fx).toLocaleString("es-AR")}</b></div>` : ""}
       ${payers ? `<div class="l sm"><span>Promedio por pasajero (${payers})</span><span>${money(Math.round(total / payers))}</span></div>` : ""}
-      ${showCost ? `<div class="l sm sep"><span>Costo (lo que paga Jeito)${W.items.some(x => x.kind === "transfer") ? "<br><small>traslados: chofer, alquiler y combustible estimados. El costo de venta y la publicidad se suman al cerrar (ver Finanzas)</small>" : ""}</span><span>${money(costT)}</span></div><div class="l"><span>Ganancia</span><b class="${total - costT < 0 ? "neg" : "pos"}">${money(total - costT)}${total > 0 ? " · " + Math.round((total - costT) * 100 / total) + "%" : ""}</b></div>` : ""}`;
+      ${showCost ? `<div class="l sm sep"><span>Costo (lo que paga Jeito)${W.items.some(x => x.kind === "transfer") ? "<br><small>traslados: chofer, alquiler, combustible y peajes estimados. El costo de venta y la publicidad se suman al cerrar (ver Finanzas)</small>" : ""}</span><span>${money(costT)}</span></div><div class="l"><span>Ganancia</span><b class="${total - costT < 0 ? "neg" : "pos"}">${money(total - costT)}${total > 0 ? " · " + Math.round((total - costT) * 100 / total) + "%" : ""}</b></div>` : ""}`;
   }
   function versionsCardHTML(sees) {
     const I = state.itin, ed = can("editarItinerarios"), dis = ed ? "" : "disabled";
@@ -2042,7 +2043,9 @@
         <div class="vals"><div class="vals-h"><b>Alquiler del auto</b> <span class="muted">· US$ que cuesta el auto alquilado para este traslado. Se suma solo cuando en Logística se le asigna un vehículo <b>alquilado</b>.</span></div>
           <div class="tiers-grid">${tiers.map(t => { const r = x ? rateFor({ transfer_id: x.id, tier_id: t.id }) : null; return `<div class="field"><label>${esc(tierLabel(t))}</label><input inputmode="decimal" data-rent="${t.id}" value="${val(r && r.rent_amount)}" ${dis}></div>`; }).join("")}</div></div>
         <div class="vals"><div class="vals-h"><b>Combustible estimado</b> <span class="muted">· US$ que se calcula de nafta para este traslado. Si el chofer carga la nafta real, se usa la real.</span></div>
-          <div class="tiers-grid">${tiers.map(t => { const r = x ? rateFor({ transfer_id: x.id, tier_id: t.id }) : null; return `<div class="field"><label>${esc(tierLabel(t))}</label><input inputmode="decimal" data-fuel="${t.id}" value="${val(r && r.fuel_amount)}" ${dis}></div>`; }).join("")}</div></div>` : ""}
+          <div class="tiers-grid">${tiers.map(t => { const r = x ? rateFor({ transfer_id: x.id, tier_id: t.id }) : null; return `<div class="field"><label>${esc(tierLabel(t))}</label><input inputmode="decimal" data-fuel="${t.id}" value="${val(r && r.fuel_amount)}" ${dis}></div>`; }).join("")}</div></div>
+        <div class="vals"><div class="vals-h"><b>Peajes estimados</b> <span class="muted">· US$ de peajes para este traslado. Si el chofer carga el peaje real, se usa el real.</span></div>
+          <div class="tiers-grid">${tiers.map(t => { const r = x ? rateFor({ transfer_id: x.id, tier_id: t.id }) : null; return `<div class="field"><label>${esc(tierLabel(t))}</label><input inputmode="decimal" data-toll="${t.id}" value="${val(r && r.toll_amount)}" ${dis}></div>`; }).join("")}</div></div>` : ""}
         ${photoBoxHTML(v.image_url, ed)}
         <details ${v.desc_es || v.desc_pt || v.desc_en || v.notes ? "open" : ""}><summary>Descripción para el cliente y notas internas (opcional)</summary>
           <div class="grid3" style="margin-top:10px">
@@ -2078,10 +2081,13 @@
         for (const inp of $$("[data-rent]", f)) { const n = numOrNull(inp.value); if (Number.isNaN(n)) throw new Error("El alquiler del auto tiene que ser un número."); rent[inp.dataset.rent] = n; }
         const fuel = {};
         for (const inp of $$("[data-fuel]", f)) { const n = numOrNull(inp.value); if (Number.isNaN(n)) throw new Error("El combustible tiene que ser un número."); fuel[inp.dataset.fuel] = n; }
+        const toll = {};
+        for (const inp of $$("[data-toll]", f)) { const n = numOrNull(inp.value); if (Number.isNaN(n)) throw new Error("El peaje tiene que ser un número."); toll[inp.dataset.toll] = n; }
         let saved = await db.saveRow("transfers", x, fields);
         for (const [tierId, amount] of Object.entries(dpay)) await saveRate({ transfer_id: saved.id, tier_id: tierId }, amount);
         for (const [tierId, amount] of Object.entries(rent)) await saveRate({ transfer_id: saved.id, tier_id: tierId }, amount, "rent_amount");
         for (const [tierId, amount] of Object.entries(fuel)) await saveRate({ transfer_id: saved.id, tier_id: tierId }, amount, "fuel_amount");
+        for (const [tierId, amount] of Object.entries(toll)) await saveRate({ transfer_id: saved.id, tier_id: tierId }, amount, "toll_amount");
         const img = await applyPhoto(photo, "transfers", saved.id);
         if (img !== undefined) saved = await db.saveRow("transfers", saved, { image_url: img });
         await saveTrfPrices(saved.id, P.month, vals, allYear);
@@ -2418,7 +2424,7 @@
     const who = `<b>${esc(whoName(e.by_user))}</b>`, d = e.detail || {};
     if (e.action === "creado") return `Llegó del itinerario cerrado${e.by_user ? " (" + esc(whoName(e.by_user)) + " cerró la versión)" : ""}`;
     if (e.action === "itinerario") return `Cambió el itinerario${d.change_note && d.change_note.a ? ": " + esc(d.change_note.a) : ""}${d.cancelled && d.cancelled.a ? " · <b>cancelado</b>" : ""}`;
-    const nm = (k, x) => k === "driver_id" ? ((driverById(x) || {}).name || "nadie") : k === "vehicle_id" ? ((vehicleById(x) || {}).name || "ninguno") : k === "driver_pay" || k === "rent_cost" || k === "fuel_est" ? money(x) : k === "status" ? (JOB_ST[x] || x) : x == null || x === "" ? "—" : String(x);
+    const nm = (k, x) => k === "driver_id" ? ((driverById(x) || {}).name || "nadie") : k === "vehicle_id" ? ((vehicleById(x) || {}).name || "ninguno") : k === "driver_pay" || k === "rent_cost" || k === "fuel_est" || k === "toll_est" ? money(x) : k === "status" ? (JOB_ST[x] || x) : x == null || x === "" ? "—" : String(x);
     const parts = [];
     Object.entries(d).forEach(([k, v]) => {
       if (k === "status") parts.push(v.a === "visto" ? "lo vio" : v.a === "en_camino" ? "<b>salió</b>" : v.a === "a_bordo" ? "<b>pasajeros a bordo</b>" : v.a === "terminado" ? "<b>terminado</b>" : "estado: " + esc(nm(k, v.a)));
@@ -2426,7 +2432,7 @@
       else if (k === "change_pending") { if (v.a === false) parts.push("vio el cambio del itinerario"); }
       else if (k === "driver_id") parts.push("chofer: " + esc(nm(k, v.de)) + " → <b>" + esc(nm(k, v.a)) + "</b>");
       else if (k === "vehicle_id") parts.push("vehículo: " + esc(nm(k, v.de)) + " → <b>" + esc(nm(k, v.a)) + "</b>");
-      else parts.push(esc({ driver_pay: "pago al chofer", rent_cost: "alquiler del vehículo", fuel_est: "combustible estimado", time: "hora", pickup: "recoger en", dropoff: "llevar a", note_driver: "nota para el chofer", day: "día", pax: "pasajeros" }[k] || k) + ": " + esc(nm(k, v.de)) + " → <b>" + esc(nm(k, v.a)) + "</b>");
+      else parts.push(esc({ driver_pay: "pago al chofer", rent_cost: "alquiler del vehículo", fuel_est: "combustible estimado", toll_est: "peajes estimados", time: "hora", pickup: "recoger en", dropoff: "llevar a", note_driver: "nota para el chofer", day: "día", pax: "pasajeros" }[k] || k) + ": " + esc(nm(k, v.de)) + " → <b>" + esc(nm(k, v.a)) + "</b>");
     });
     return `${who} ${parts.join(" · ") || "editó"}`;
   }
@@ -3521,9 +3527,9 @@
     const sum = (l, f) => l.reduce((s, x) => s + (Number(f(x)) || 0), 0);
     const items = d.items || [], jobs = d.jobs || [], exps = d.expenses || [], rents = d.rentals || [], com = d.commission, ad = d.ad, adj = Number(d.adjustment) || 0;
     const svcs = items.filter(x => x.kind !== "transfer");
-    const cProv = sum(items, x => x.cost), cDrv = sum(jobs, x => x.pay), cRent = sum(rents, x => x.rent), cGas = sum(exps, x => x.amount), cFuel = sum(jobs.filter(j => !j.fuel_real), j => j.fuel_est);
+    const cProv = sum(items, x => x.cost), cDrv = sum(jobs, x => x.pay), cRent = sum(rents, x => x.rent), cGas = sum(exps, x => x.amount), cFuel = sum(jobs.filter(j => !j.fuel_real), j => j.fuel_est), cToll = sum(jobs.filter(j => !j.toll_real), j => j.toll_est);
     const cCom = com ? Number(com.amount) || 0 : 0, cAd = ad ? Number(ad.amount) || 0 : 0;
-    const vendido = r2(sum(items, x => x.public) + adj), costo = r2(cProv + cDrv + cRent + cGas + cFuel + cCom + cAd), gan = r2(vendido - costo);
+    const vendido = r2(sum(items, x => x.public) + adj), costo = r2(cProv + cDrv + cRent + cGas + cFuel + cToll + cCom + cAd), gan = r2(vendido - costo);
     const pctOf = v => vendido > 0 ? Math.round(v / vendido * 100) : 0;
     const cobrado = sum(cob.filter(m => !m.voided), m => m.usd * m.dir);
     F.tripItems = items.filter(x => x.key).map(x => ({ client_id: String(clientId), number: finClientNum(clientId), client: finClientName(clientId), key: x.key, day: x.day, name: x.name, cost: x.cost == null ? null : Number(x.cost), cost_cat: x.cost_cat == null ? null : Number(x.cost_cat), note: x.note, paid: Number(x.paid) || 0 }));
@@ -3548,7 +3554,7 @@
         ${grp("servicio", "c1", "Excursiones · valor agencia", svcs.length ? esc(names(svcs.map(x => x.name))) + (noCost ? ` · <span class="warnc">${noCost} sin costo</span>` : "") : "sin excursiones", cProv)}
         ${grp("traslado", "c2", "Chofer", jobs.length ? jobs.length + " servicio" + (jobs.length > 1 ? "s" : "") + (uniq(jobs.map(j => j.driver)).length ? " · " + esc(names(jobs.map(j => j.driver))) : "") + (noPay ? ` · <span class="warnc">${noPay} sin pago</span>` : "") : "sin traslados", cDrv)}
         ${grp("llave", "c3", "Alquiler del auto" + (rentEst.length ? estTag : ""), rents.length ? esc(names(rents.filter(x => !x.est).map(x => (x.vehicle || "vehículo") + " · " + (x.provider || "rentadora")))) + (rentEst.length ? (rents.some(x => !x.est) ? " · " : "") + rentEst.length + " estimado" + (rentEst.length > 1 ? "s" : "") + " hasta asignar el vehículo" : "") : "sin vehículos alquilados", cRent)}
-        ${grp("nafta", "c4", "Combustible y gastos del viaje" + (cFuel > 0 ? estTag : ""), [exps.length ? esc(gasTxt) : "", cFuel > 0 ? "combustible estimado " + nf(cFuel) + " (hasta que se cargue la nafta real)" : ""].filter(Boolean).join(" · ") || "sin gastos cargados", cGas + cFuel)}
+        ${grp("nafta", "c4", "Combustible, peajes y gastos" + (cFuel > 0 || cToll > 0 ? estTag : ""), [exps.length ? esc(gasTxt) : "", cFuel > 0 ? "combustible estimado " + nf(cFuel) : "", cToll > 0 ? "peajes estimados " + nf(cToll) : ""].filter(Boolean).join(" · ") + (cFuel > 0 || cToll > 0 ? " (hasta que se cargue el real)" : "") || "sin gastos cargados", cGas + cFuel + cToll)}
         ${grp("pct", "c5", "Costo de venta", com && com.seller_id ? esc(userName(com.seller_id)) + (com.n_exp != null && com.unit != null ? " · " + com.n_exp + " experiencia" + (com.n_exp === 1 ? "" : "s") + " × " + fUsd(com.unit) : "") + (com.auto ? "" : " · corregida: “" + esc(com.note || "") + "”") : "sin vendedor", cCom, ed && com ? `<button class="btn sm ghost" data-act="comfix" data-client="${esc(String(clientId))}" data-amount="${cCom}">Corregir</button>` : "")}
         ${grp("mega", "c6", "Publicidad", ad ? "fija por venta" : "sin publicidad cargada", cAd)}
         <div class="tg-sum"><span>Total costos</span><span>${fUsd(costo)}</span></div></div>
@@ -3560,9 +3566,9 @@
         <div class="fn-sec">Vendido al cliente <b>${fUsd(vendido)}</b></div>
         ${items.map(svcLine).join("") || `<div class="empty" style="padding:12px">Sin servicios.</div>`}
         ${adj ? `<div class="fn-li"><div class="ic">±</div><div class="tx"><b>Ajuste del itinerario</b></div><div class="am">${fUsd(adj)}</div></div>` : ""}
-        ${jobs.length ? `<div class="fn-sec">Chofer <b>${fUsd(cDrv)}</b></div>` + jobs.map(j => `<div class="fn-li"><div class="ic">${fIcon("traslado")}</div><div class="tx"><b>${esc(dShort(j.day))} ${esc(j.time || "")} · ${esc(j.name || "")}</b><small>${esc(j.driver || "sin chofer")} · ${esc(JOB_ST[j.status] || j.status)}${Number(j.fuel_est) > 0 ? " · combustible " + (j.fuel_real ? "real (ver gastos)" : "estimado " + fUsd(j.fuel_est)) : ""}</small></div><div class="am">${j.pay == null ? `<span class="warnc">sin pago</span>` : fUsd(j.pay)}</div></div>`).join("") : ""}
+        ${jobs.length ? `<div class="fn-sec">Chofer <b>${fUsd(cDrv)}</b></div>` + jobs.map(j => `<div class="fn-li"><div class="ic">${fIcon("traslado")}</div><div class="tx"><b>${esc(dShort(j.day))} ${esc(j.time || "")} · ${esc(j.name || "")}</b><small>${esc(j.driver || "sin chofer")} · ${esc(JOB_ST[j.status] || j.status)}${Number(j.fuel_est) > 0 ? " · combustible " + (j.fuel_real ? "real (ver gastos)" : "estimado " + fUsd(j.fuel_est)) : ""}${Number(j.toll_est) > 0 ? " · peajes " + (j.toll_real ? "reales (ver gastos)" : "estimados " + fUsd(j.toll_est)) : ""}</small></div><div class="am">${j.pay == null ? `<span class="warnc">sin pago</span>` : fUsd(j.pay)}</div></div>`).join("") : ""}
         ${rents.length ? `<div class="fn-sec">Alquiler del auto <b>${fUsd(cRent)}</b></div>` + rents.map(x => `<div class="fn-li"><div class="ic">${fIcon("llave")}</div><div class="tx"><b>${esc(dShort(x.day))} ${esc(x.time || "")} · ${esc(x.name || "")}</b><small>${x.est ? "estimado: todavía no tiene vehículo asignado" : esc(x.vehicle || "vehículo alquilado") + " · " + esc(x.provider || "rentadora")}</small></div><div class="am">${fUsd(x.rent)}</div></div>`).join("") : ""}
-        ${exps.length ? `<div class="fn-sec">Combustible y gastos <b>${fUsd(cGas)}</b></div>` + exps.map(x => `<div class="fn-li"><div class="ic">${fIcon("nafta")}</div><div class="tx"><b>${esc(dShort(x.day))} · ${esc((EXP_CAT[x.category] || x.category).replace(/^\S+\s/, ""))}</b><small>pagó ${x.paid_by === "jeito" ? "Jeito" : "el chofer"}${x.description ? " · " + esc(x.description) : ""}</small></div><div class="am">${fUsd(x.amount)}</div></div>`).join("") : ""}
+        ${exps.length ? `<div class="fn-sec">Combustible, peajes y gastos reales <b>${fUsd(cGas)}</b></div>` + exps.map(x => `<div class="fn-li"><div class="ic">${fIcon("nafta")}</div><div class="tx"><b>${esc(dShort(x.day))} · ${esc((EXP_CAT[x.category] || x.category).replace(/^\S+\s/, ""))}</b><small>pagó ${x.paid_by === "jeito" ? "Jeito" : "el chofer"}${x.description ? " · " + esc(x.description) : ""}</small></div><div class="am">${fUsd(x.amount)}</div></div>`).join("") : ""}
       </details>
       <details class="tg-det"><summary>Cobrado al cliente: ${fUsd(cobrado)} ${cobrado >= vendido - 0.005 ? "✓" : `· falta ${fUsd(vendido - cobrado)}`}</summary>
         ${cob.map(m => finMoveHTML(m, { short: true, noVoid: true })).join("") || `<div class="empty" style="padding:12px">Todavía no pagó nada.</div>`}
