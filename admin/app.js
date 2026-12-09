@@ -17,7 +17,7 @@
   /* ==========================================================================
      1. CONSTANTES Y ESTADO
      ========================================================================== */
-  const APP_VERSION = "1.15.0";
+  const APP_VERSION = "1.15.1";
 
   // Seguridad de la sesión
   const PASSWORD_MIN = 8;                       // largo mínimo de contraseña
@@ -88,7 +88,7 @@
     drawer: null,        // {client, tab, loadedUpdatedAt, events}
     cat: null,           // proveedores, servicios, ofertas y valores (se carga al entrar a Proveedores)
     prov: { tab: "prov", edit: null, dirty: false, q: "", month: currentPeriod(), showOff: false },
-    logi: { tab: "board", range: "hoy", day: null, month: null, jobs: [], expenses: [], expFilter: "", acctDriver: "" },
+    logi: { tab: "board", range: "todo", day: null, month: null, jobs: [], expenses: [], expFilter: "", acctDriver: "" },
     fleet: null,         // choferes y vehículos
     stats: { year: null, basis: "venta", tab: "ven", d: null, table: false },
     fin: { month: null, tab: "res", S: null, moves: [], q: "", cobF: "due", movG: "", movAcc: "", movAll: "", open: null },
@@ -2348,6 +2348,7 @@
   function logiInit() { const L = state.logi; if (!L.month) L.month = miamiToday().slice(0, 7); if (!L.day) L.day = miamiToday(); }
   function boardRange() {
     const L = state.logi, t = miamiToday();
+    if (L.range === "todo") return ["2000-01-01", "2100-12-31"];      // sin filtro: todos los servicios
     if (L.range === "ayer") return [addDays(t, -1), addDays(t, -1)];
     if (L.range === "manana") return [addDays(t, 1), addDays(t, 1)];
     if (L.range === "semana") return [t, addDays(t, 6)];
@@ -2369,7 +2370,7 @@
     const tmNo = tomorrow.filter(j => !j.cancelled && !j.driver_id).length;
     const changes = jobs.filter(j => j.change_pending);
     const chip = (k, l) => `<span class="chip ${L.range === k ? "on" : ""}" data-r="${k}">${l}</span>`;
-    const title = from === to ? dayLong(from) : dayLong(from) + " → " + dayLong(to);
+    const title = L.range === "todo" ? "Todos los servicios" : from === to ? dayLong(from) : dayLong(from) + " → " + dayLong(to);
     const rows = live.concat(jobs.filter(j => j.cancelled)).concat(prov).sort((a, b) => a.day.localeCompare(b.day) || String(a.time || "99").localeCompare(String(b.time || "99")) || (a._prov ? 1 : 0) - (b._prov ? 1 : 0));
     let lastDay = null;
     const body = rows.map(j => {
@@ -2378,14 +2379,14 @@
     }).join("");
     c.innerHTML = `<div id="lgRoot">${logiHead()}
       <div class="pv-head lg-head"><div><h3>Logística</h3><small>${esc(title)} · hora de Miami</small></div>
-        <div class="lg-tools"><div class="chips" id="lgRange">${chip("ayer", "Ayer")}${chip("hoy", "Hoy")}${chip("manana", "Mañana")}${chip("semana", "Semana")}</div>
-        <input type="date" id="lgDay" value="${esc(L.range === "fecha" ? L.day : from)}">${ed ? `<button class="btn sm" id="lgSync" title="Vuelve a leer los itinerarios cerrados">↻ Actualizar desde itinerarios</button>` : ""}</div></div>
+        <div class="lg-tools"><div class="chips" id="lgRange">${chip("todo", "Todo")}${chip("ayer", "Ayer")}${chip("hoy", "Hoy")}${chip("manana", "Mañana")}${chip("semana", "Semana")}</div>
+        <input type="date" id="lgDay" value="${esc(L.range === "fecha" ? L.day : L.range === "todo" ? miamiToday() : from)}">${ed ? `<button class="btn sm" id="lgSync" title="Vuelve a leer los itinerarios cerrados">↻ Actualizar desde itinerarios</button>` : ""}</div></div>
       <div class="kpis lg-kpis"><div class="kpi"><small>Servicios</small><b>${live.length}</b></div><div class="kpi ${noDrv.length ? "bad" : ""}"><small>Sin chofer</small><b>${noDrv.length}</b></div><div class="kpi"><small>Terminados</small><b>${done.length} / ${live.length}</b></div><div class="kpi ${probs.length ? "bad" : ""}"><small>Problemas</small><b>${probs.length}</b></div></div>
-      ${noDrv.length || tmNo ? `<div class="lg-alert">⚠️ ${noDrv.length ? `<b>${noDrv.length} servicio${noDrv.length > 1 ? "s" : ""} sin chofer</b> (${noDrv.map(j => esc(j.time || "sin hora")).join(", ")})` : ""}${noDrv.length && tmNo ? " · " : ""}${tmNo ? `<b>Mañana</b> hay ${tmNo} sin chofer` : ""}.</div>` : ""}
+      ${noDrv.length || tmNo ? `<div class="lg-alert">⚠️ ${noDrv.length ? `<b>${noDrv.length} servicio${noDrv.length > 1 ? "s" : ""} sin chofer</b> (${L.range === "todo" || L.range === "semana" ? noDrv.slice(0, 6).map(j => esc(fmtDate(j.day) + " " + (j.time || ""))).join(", ") + (noDrv.length > 6 ? "…" : "") : noDrv.map(j => esc(j.time || "sin hora")).join(", ")})` : ""}${noDrv.length && tmNo ? " · " : ""}${tmNo ? `<b>Mañana</b> hay ${tmNo} sin chofer` : ""}.</div>` : ""}
       ${probs.map(j => `<div class="lg-alert">⚠️ <b>${esc(j.time || "")} ${esc(j.name_es)}</b>: el chofer avisó “${esc(j.problem_note)}” <button class="btn sm" data-open="${j.id}">Ver</button></div>`).join("")}
       ${changes.map(j => `<div class="lg-alert warn">↻ <b>${esc(clientLabel(j.client_id))}</b> · ${esc(fmtDate(j.day))} ${esc(j.name_es)}: ${esc(j.change_note || "cambió el itinerario")} ${ed ? `<button class="btn sm" data-ack="${j.id}">Entendido</button>` : ""}</div>`).join("")}
       <div class="card"><div class="tablewrap"><table class="lg-t"><thead><tr><th>Hora</th><th>Servicio</th><th>Cliente</th><th class="r">Pax</th><th>Recoger en</th><th>Chofer</th><th>Vehículo</th><th class="r">Pago chofer</th><th>Estado</th></tr></thead>
-      <tbody>${body || `<tr><td colspan="9" class="empty">No hay servicios ${from === to ? "este día" : "en estos días"}. Aparecen solos cuando se CIERRA un itinerario con traslados o paseos que llevamos nosotros.</td></tr>`}</tbody></table></div>
+      <tbody>${body || `<tr><td colspan="9" class="empty">No hay servicios ${L.range === "todo" ? "cargados" : from === to ? "este día" : "en estos días"}. Aparecen solos cuando se CIERRA un itinerario con traslados o paseos que llevamos nosotros.</td></tr>`}</tbody></table></div>
       <div class="tfoot">Tocá un renglón para ver el detalle, la nota para el chofer y todo lo que pasó con ese servicio.</div></div></div>`;
     wireLogiTabs();
     $("#lgRange").addEventListener("click", e => { const ch = e.target.closest(".chip"); if (!ch) return; L.range = ch.dataset.r; renderBoard(); });
