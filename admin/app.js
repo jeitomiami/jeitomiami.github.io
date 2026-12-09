@@ -17,7 +17,7 @@
   /* ==========================================================================
      1. CONSTANTES Y ESTADO
      ========================================================================== */
-  const APP_VERSION = "1.14.0";
+  const APP_VERSION = "1.14.1";
 
   // Seguridad de la sesión
   const PASSWORD_MIN = 8;                       // largo mínimo de contraseña
@@ -1567,6 +1567,14 @@
     const d = readDraft(I.clientId);
     if (d && d.work && can("editarItinerarios")) I.recover = d;
     renderItinEditor();
+    loadSaleCosts();
+  }
+  // costo de venta (por experiencia, según el vendedor) y publicidad: solo Dirección los ve; se suman al resumen del itinerario
+  function loadSaleCosts() {
+    if (!can("admin")) return;
+    const redraw = () => { const box = $("#itSum"); if (box) box.innerHTML = sumHTML(); };
+    if (state.comRates === undefined) db.rpcRead("fin_commission_rates", {}).then(r => { state.comRates = {}; (r || []).forEach(x => { state.comRates[x.user_id] = Number(x.amount); }); redraw(); }).catch(() => { state.comRates = null; });
+    db.rpcRead("fin_ad_rate", {}).then(r => { state.adRate = r && r.amount != null ? Number(r.amount) : 0; redraw(); }).catch(() => { state.adRate = null; });
   }
   async function reloadVersions(selectId) {
     const I = state.itin;
@@ -1662,7 +1670,16 @@
       <div class="l big"><span>Total</span><span>${money(total)}</span></div>
       ${fx && !Number.isNaN(fx) ? `<div class="l pix"><span>Pagando por Pix (${String(fx).replace(".", ",")})</span><b>R$ ${Math.round(total * fx).toLocaleString("es-AR")}</b></div>` : ""}
       ${payers ? `<div class="l sm"><span>Promedio por pasajero (${payers})</span><span>${money(Math.round(total / payers))}</span></div>` : ""}
-      ${showCost ? `<div class="l sm sep"><span>Costo (lo que paga Jeito)${W.items.some(x => x.kind === "transfer") ? "<br><small>traslados: chofer, alquiler, combustible y peajes estimados. El costo de venta y la publicidad se suman al cerrar (ver Finanzas)</small>" : ""}</span><span>${money(costT)}</span></div><div class="l"><span>Ganancia</span><b class="${total - costT < 0 ? "neg" : "pos"}">${money(total - costT)}${total > 0 ? " · " + Math.round((total - costT) * 100 / total) + "%" : ""}</b></div>` : ""}`;
+      ${showCost ? (() => {
+        const cl = clientById(I.clientId) || {}, seller = cl.seller_id, known = can("admin") && state.comRates && state.adRate != null;
+        const nExp = W.items.filter(x => x.kind === "service").length, unit = known && seller ? (state.comRates[seller] || 0) : 0;
+        const venta = unit * nExp, ad = known && W.items.length ? state.adRate : 0, cost = costT + venta + ad, gan = total - cost;
+        return `<div class="l sm sep"><span>Costo de servicios y traslados${W.items.some(x => x.kind === "transfer") ? "<br><small>traslados: chofer, alquiler, combustible y peajes estimados</small>" : ""}</span><span>${money(costT)}</span></div>
+          ${known ? `<div class="l sm"><span>Costo de venta${unit ? ` <small>(${nExp} experiencia${nExp === 1 ? "" : "s"} × ${money(unit)} · ${esc(userName(seller))})</small>` : seller ? " <small>(el vendedor no tiene costo de venta)</small>" : " <small>(la ficha no tiene vendedor)</small>"}</span><span>${money(venta)}</span></div>
+          <div class="l sm"><span>Publicidad</span><span>${money(ad)}</span></div>
+          <div class="l sm"><span><b>Costo total</b></span><b>${money(cost)}</b></div>` : can("admin") ? "" : `<div class="l sm"><span><small>el costo de venta y la publicidad los ve Dirección</small></span><span></span></div>`}
+          <div class="l"><span>Ganancia</span><b class="${gan < 0 ? "neg" : "pos"}">${money(gan)}${total > 0 ? " · " + Math.round(gan * 100 / total) + "%" : ""}</b></div>`;
+      })() : ""}`;
   }
   function versionsCardHTML(sees) {
     const I = state.itin, ed = can("editarItinerarios"), dis = ed ? "" : "disabled";
