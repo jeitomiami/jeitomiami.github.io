@@ -17,7 +17,7 @@
   /* ==========================================================================
      1. CONSTANTES Y ESTADO
      ========================================================================== */
-  const APP_VERSION = "1.14.1";
+  const APP_VERSION = "1.15.0";
 
   // Seguridad de la sesión
   const PASSWORD_MIN = 8;                       // largo mínimo de contraseña
@@ -84,7 +84,7 @@
     zones: [], serviceTypes: [], paymentMethods: [],
     clients: [],         // fichas cargadas (sin borradas salvo que se pida)
     view: "acta",
-    filters: { q: "", period: currentPeriod(), seller: "", status: "", showDeleted: false },
+    filters: { q: "", period: "", seller: "", status: "", showDeleted: false },      // el Acta arranca mostrando todo
     drawer: null,        // {client, tab, loadedUpdatedAt, events}
     cat: null,           // proveedores, servicios, ofertas y valores (se carga al entrar a Proveedores)
     prov: { tab: "prov", edit: null, dirty: false, q: "", month: currentPeriod(), showOff: false },
@@ -553,7 +553,7 @@
     const c = $("#content");
     c.innerHTML = `
       <div class="kpis">
-        <div class="kpi gold"><small>Ingresados</small><b>${k.total}</b><span>${esc(periodLabel(f.period))}</span></div>
+        <div class="kpi gold"><small>Ingresados</small><b>${k.total}</b><span>${f.period ? esc(periodLabel(f.period)) : "todos los meses"}</span></div>
         <div class="kpi"><small>Cerrados</small><b>${k.closed}</b><span>${k.pct}% de cierre</span></div>
         <div class="kpi"><small>En seguimiento</small><b>${k.seg}</b><span>${k.stale ? k.stale + " sin novedades hace +3 días" : "al día"}</span></div>
         <div class="kpi"><small>Pasajeros vendidos</small><b>${k.pax}</b><span>${k.adults} adultos · ${k.minors} menores</span></div>
@@ -1378,6 +1378,15 @@
   function agesOf(t) { return (String(t || "").match(/\d{1,2}/g) || []).map(Number); }
   function agesCount(t) { return agesOf(t).length; }
   function paxOf(w) { return (Number(w.adults) || 0) + agesCount(w.minors_ages); }
+  // traslados de aeropuerto: llevan los datos del vuelo (aerolínea, número y horario)
+  const AIRPORT_RX = /aeropuerto|aeroporto|airport|\b(MIA|FLL|PBI|MCO)\b/i;
+  function isAirportTrf(x) { return x && x.kind === "transfer" && AIRPORT_RX.test(x.name_es || ""); }
+  function flightDir(name) { const n = String(name || ""), k = n.indexOf("→"); return k >= 0 && AIRPORT_RX.test(n.slice(k + 1)) && !AIRPORT_RX.test(n.slice(0, k)) ? "out" : "in"; }
+  function flightText(f, name) { if (!f || !(f.airline || f.flight_no || f.flight_time)) return ""; return "✈ " + [f.flight_no, f.airline].filter(Boolean).join(" · ") + (f.flight_time ? (f.flight_no || f.airline ? " · " : "") + (flightDir(name) === "out" ? "sale " : "llega ") + f.flight_time : ""); }
+  function flightOf(list, clientId, transferId, day) { return (list || []).find(f => String(f.client_id) === String(clientId) && f.transfer_id === transferId && f.day === day) || null; }
+  async function saveFlight(clientId, transferId, day, vals, oldDay) {
+    return db.rpcOk("set_trip_flight", { p_client: String(clientId), p_transfer: transferId, p_day: day, p_airline: vals.airline || null, p_number: vals.flight_no || null, p_time: vals.flight_time || null, p_old_day: oldDay || null });
+  }
   // la experiencia y su auto o van van juntos (mismo día): si se mueve o se quita una, la otra también
   function vehMate(items, x) {
     if (!x) return null;
@@ -1568,6 +1577,12 @@
     if (d && d.work && can("editarItinerarios")) I.recover = d;
     renderItinEditor();
     loadSaleCosts();
+    loadItinFlights();
+  }
+  async function loadItinFlights() {
+    const I = state.itin; if (!I.clientId) return;
+    try { const r = await state.supabase.from("trip_flights").select("*").eq("client_id", I.clientId); I.flights = r.error ? [] : r.data || []; } catch (e) { I.flights = []; }
+    if (state.view === "itin" && state.itin.clientId === I.clientId && $("#itEd")) renderItinEditor();
   }
   // costo de venta (por experiencia, según el vendedor) y publicidad: solo Dirección los ve; se suman al resumen del itinerario
   function loadSaleCosts() {
@@ -1638,7 +1653,13 @@
         : `<div class="c-pr"><label>Adulto</label><input inputmode="decimal" data-i="public_adult" value="${x.public_adult == null ? "" : Number(x.public_adult)}" ${dis}></div>
         <div class="c-pr"><label>Menor</label><input inputmode="decimal" data-i="public_minor" value="${x.public_minor == null ? "" : Number(x.public_minor)}" ${dis}></div>`}
         <div class="c-sub"><label>Subtotal</label><b>${money(pub)}</b>${showCost ? (isT ? (cost == null ? `<small>chofer propio · sin costos cargados</small>` : `<small title="chofer ${money(trfCostEst(x).drv)} · alquiler ${money(trfCostEst(x).rent)} · combustible ${money(trfCostEst(x).fuel)} · peajes ${money(trfCostEst(x).toll)}">costo est. ${money(cost)} · <span class="${pub - cost < 0 ? "neg" : "pos"}">gan. ${money(pub - cost)}</span></small>`) : `<small>costo ${cost == null ? "—" : money(cost)} · <span class="${pub - (cost || 0) < 0 ? "neg" : "pos"}">gan. ${money(pub - (cost || 0))}</span></small>`) : ""}</div>
-        <div class="c-x">${ed ? `<button class="btn sm ghost danger" data-act="delitem" title="Quitar">✕</button>` : ""}</div></div>`;
+        <div class="c-x">${ed ? `<button class="btn sm ghost danger" data-act="delitem" title="Quitar">✕</button>` : ""}</div>
+        ${isAirportTrf(x) ? (() => { const f = flightOf(I.flights, I.clientId, x.transfer_id, x.day) || {}, out = flightDir(x.name_es) === "out";
+          return `<div class="c-fl"><span class="fl-ic" aria-hidden="true">✈</span><b>Vuelo</b>
+            <input data-fl="airline" value="${esc(f.airline || "")}" placeholder="Aerolínea" maxlength="60" ${dis} aria-label="Aerolínea">
+            <input data-fl="flight_no" value="${esc(f.flight_no || "")}" placeholder="Nº de vuelo (ej. AA1234)" maxlength="12" ${dis} aria-label="Número de vuelo">
+            <label class="fl-t">${out ? "sale" : "llega"} <input type="time" data-fl="flight_time" value="${esc(f.flight_time || "")}" ${dis} aria-label="${out ? "Horario de salida del vuelo" : "Horario de llegada del vuelo"}"></label>
+            <span class="fl-st muted">${f.id ? "se guarda solo" : ""}</span></div>`; })() : ""}</div>`;
     };
     html += `<div class="card it-sec"><h3 class="t">Día por día${ed && W.items.length ? `<button class="btn sm" id="itRefresh" title="Trae los valores actuales de Proveedores y Traslados">↻ Actualizar precios del catálogo</button>` : ""}</h3><div class="pad">`;
     if (!days.length) html += `<div class="muted">Cargá la llegada y la salida (arriba) para ver los días del viaje.</div>`;
@@ -1726,8 +1747,20 @@
       const t = e.target;
       if (t.dataset.act === "shown" || t.dataset.act === "name") return onVersionDisplay(t);
       if (!ed) return;
+      if (t.dataset.fl) {
+        const row = t.closest(".it-row"), x = W.items[+row.dataset.k], vals = {}; $$("[data-fl]", row).forEach(i => { vals[i.dataset.fl] = i.value.trim(); });
+        const st = $(".fl-st", row);
+        try { const f = await saveFlight(I.clientId, x.transfer_id, x.day, vals); I.flights = (I.flights || []).filter(o => o.id !== f.id).concat([f]); if (st) { st.textContent = "✓ guardado"; st.className = "fl-st ok"; } }
+        catch (err) { toast(explainError(err), "bad"); if (st) { st.textContent = "no se guardó"; st.className = "fl-st warnc"; } }
+        return;
+      }
       if (t.dataset.f === "show_item_prices") { W.it.show_item_prices = t.value === "1"; changed(false); }
-      if (t.dataset.i === "day") { const x = W.items[+t.closest(".it-row").dataset.k], mate = vehMate(W.items, x); x.day = t.value; if (mate) mate.day = t.value; changed(true); }
+      if (t.dataset.i === "day") {
+        const x = W.items[+t.closest(".it-row").dataset.k], mate = vehMate(W.items, x), old = x.day, f = isAirportTrf(x) ? flightOf(I.flights, I.clientId, x.transfer_id, old) : null;
+        x.day = t.value; if (mate) mate.day = t.value;
+        if (f) saveFlight(I.clientId, x.transfer_id, x.day, f, old).then(n => { I.flights = (I.flights || []).filter(o => o.id !== n.id).concat([n]); }).catch(err => toast(explainError(err), "bad"));
+        changed(true);
+      }
       if (t.dataset.f === "start_date" || t.dataset.f === "end_date") changed(true);
       if (t.dataset.f === "adults" || t.dataset.f === "minors_ages") { await requoteTransfers(); changed(true); }
     });
@@ -2326,6 +2359,7 @@
     let jobs, prov, tomorrow = [];
     try {
       [jobs, prov] = await Promise.all([db.loadJobs(from, to), db.providerRows(from, to)]);
+      try { const r = await state.supabase.from("trip_flights").select("*").gte("day", from).lte("day", to); L.flights = r.error ? [] : r.data || []; } catch (e) { L.flights = []; }
       if (L.range === "hoy") tomorrow = await db.loadJobs(miamiToday(1), miamiToday(1));
     } catch (err) { c.innerHTML = `<div class="placeholder"><b>No se pudo cargar</b>${esc(explainError(err))}<br><br>¿Ya se corrió el SQL de la entrega 1.6 en Supabase?</div>`; return; }
     if (state.view !== "logi" || L.tab !== "board") return;
@@ -2371,7 +2405,7 @@
     const veh = vehicleById(j.vehicle_id), cap = veh && veh.capacity < j.pax ? `<div class="warnline">⚠ ${j.pax} pax no entran en ${veh.capacity}</div>` : "";
     const rentTxt = veh && veh.ownership === "alquilado" ? (j.rent_cost == null ? `<div class="warnline">⚠ alquilado: falta el costo del alquiler</div>` : `<span class="sub">alquiler ${money(j.rent_cost)}</span>`) : !veh && j.rent_cost != null && can("verCostos") ? `<span class="sub">alquiler estimado ${money(j.rent_cost)}</span>` : "";
     const kindTxt = j.kind === "transfer" ? "traslado" : "paseo · lo llevamos nosotros";
-    return `<tr class="row ${j.cancelled ? "canc" : ""}" data-id="${j.id}"><td class="time">${esc(j.time || "—")}</td><td><b>${esc(j.name_es)}</b><span class="sub">${kindTxt}${j.dropoff ? " · a " + esc(j.dropoff) : ""}</span></td>${cli}<td class="r">${j.pax}</td><td>${esc(j.pickup || "—")}</td>
+    return `<tr class="row ${j.cancelled ? "canc" : ""}" data-id="${j.id}"><td class="time">${esc(j.time || "—")}</td><td><b>${esc(j.name_es)}</b><span class="sub">${kindTxt}${j.dropoff ? " · a " + esc(j.dropoff) : ""}</span>${(() => { const ft = flightText(flightOf(state.logi.flights, j.client_id, j.transfer_id, j.day), j.name_es); return ft ? `<span class="sub fl-sub">${esc(ft)}</span>` : (j.kind === "transfer" && AIRPORT_RX.test(j.name_es || "") ? `<span class="sub warnc">✈ falta el vuelo</span>` : ""); })()}</td>${cli}<td class="r">${j.pax}</td><td>${esc(j.pickup || "—")}</td>
       <td>${ed && !j.cancelled ? `<select class="s ${j.driver_id ? "" : "empty"}" data-f="driver_id" ${dis}>${drvOpts}</select>` : esc((driverById(j.driver_id) || {}).name || "—")}</td>
       <td>${ed && !j.cancelled ? `<select class="s" data-f="vehicle_id" ${dis}>${vehOpts}</select>` : esc(veh ? veh.name : "—")}${cap}${rentTxt}</td>
       <td class="r">${ed && !j.cancelled ? `<input class="s money" inputmode="decimal" data-f="driver_pay" value="${j.driver_pay == null ? "" : Number(j.driver_pay)}" placeholder="—">` : money(j.driver_pay)}</td>
@@ -2420,6 +2454,10 @@
         <div class="grid2"><div class="field"><label>Hora (Miami)</label><input name="time" type="time" value="${esc(j.time || "")}" ${dis}></div>
         <div class="field"><label>Estado</label><select name="status" ${dis || (j.driver_id ? "" : "disabled")}>${Object.entries(JOB_ST).map(([k, l]) => `<option value="${k}" ${j.status === k ? "selected" : ""}>${l}</option>`).join("")}</select><span class="help">Lo cambia el chofer desde su celular; acá solo si se olvidó.</span></div></div>
         ${(vehicleById(j.vehicle_id) || {}).ownership === "alquilado" ? `<div class="grid2"><div class="field"><label>Alquiler del vehículo (US$)</label><input name="rent_cost" inputmode="decimal" value="${j.rent_cost == null ? "" : Number(j.rent_cost)}" placeholder="—" ${dis}><span class="help">Se completa solo con la tarifa del traslado; se puede corregir. Se le debe a ${esc((provById((vehicleById(j.vehicle_id) || {}).rent_provider_id) || {}).name || "la rentadora")}.</span></div><div></div></div>` : ""}
+        ${j.kind === "transfer" && AIRPORT_RX.test(j.name_es || "") ? (() => { const f = flightOf(state.logi.flights, j.client_id, j.transfer_id, j.day) || {}, out = flightDir(j.name_es) === "out";
+          return `<div class="grid3 jb-fl"><div class="field"><label>✈ Aerolínea</label><input name="fl_airline" value="${esc(f.airline || "")}" maxlength="60" ${dis}></div>
+            <div class="field"><label>Nº de vuelo</label><input name="fl_number" value="${esc(f.flight_no || "")}" maxlength="12" placeholder="AA1234" ${dis}></div>
+            <div class="field"><label>Horario de ${out ? "salida" : "llegada"} del vuelo</label><input name="fl_time" type="time" value="${esc(f.flight_time || "")}" ${dis}></div></div>`; })() : ""}
         <div class="field"><label>Nota para el chofer (la ve solo el chofer asignado)</label><textarea name="note_driver" rows="2" placeholder="Ej.: Esperar en el lobby. Llevar sillita de bebé." ${dis}>${esc(j.note_driver || "")}</textarea></div>
         <div class="acts"><button type="button" class="btn" id="mCancel">${ed ? "Cancelar" : "Cerrar"}</button>${ed ? `<button class="btn primary" type="submit">Guardar</button>` : ""}</div></form>
       <h4 class="lg-h4">Todo lo que pasó</h4><ul class="tl" id="jbTl"><li class="muted">Cargando…</li></ul>`);
@@ -2430,6 +2468,11 @@
       e.preventDefault(); const f = e.target, t = k => f[k].value.trim() || null;
       const patch = { pickup: t("pickup"), dropoff: t("dropoff"), time: t("time"), note_driver: t("note_driver"), status: f.status.value };
       if (f.rent_cost) { const n = numOrNull(f.rent_cost.value); if (Number.isNaN(n) || n < 0) return toast("El alquiler tiene que ser un número.", "bad"); patch.rent_cost = n; }
+      if (f.fl_airline) {
+        const old = flightOf(state.logi.flights, j.client_id, j.transfer_id, j.day) || {}, nv = { airline: f.fl_airline.value.trim(), flight_no: f.fl_number.value.trim(), flight_time: f.fl_time.value };
+        if ((old.airline || "") !== nv.airline || (old.flight_no || "") !== nv.flight_no.toUpperCase().replace(/\s+/g, "") || (old.flight_time || "") !== nv.flight_time)
+          return saveFlight(j.client_id, j.transfer_id, j.day, nv).then(() => saveJob(j, patch, "Guardado.")).catch(err => toast(explainError(err), "bad"));
+      }
       saveJob(j, patch, "Guardado.");
     });
     try {
@@ -2724,6 +2767,7 @@
         <div class="b"><div class="n">${esc(j.name)}</div>
           ${j.change ? `<div class="drv-chg">↻ Cambió: ${esc(j.change)}</div>` : ""}
           <div class="ln"><i>👤</i>${esc(j.client || "—")} · ${j.pax} pasajero${j.pax === 1 ? "" : "s"}</div>
+          ${j.flight ? `<div class="ln fl"><i>✈</i>Vuelo: ${esc([j.flight.number, j.flight.airline].filter(Boolean).join(" · "))}${j.flight.time ? (j.flight.number || j.flight.airline ? " · " : "") + (flightDir(j.name) === "out" ? "sale " : "llega ") + esc(j.flight.time) : ""}</div>` : ""}
           ${j.pickup ? `<div class="ln"><i>📍</i>Recoger en: ${esc(j.pickup)}</div>` : ""}${j.dropoff ? `<div class="ln"><i>🏁</i>Llevar a: ${esc(j.dropoff)}</div>` : ""}
           ${j.vehicle ? `<div class="ln"><i>🚐</i>${esc(j.vehicle)}</div>` : ""}
           ${j.note ? `<div class="drv-note">📝 ${esc(j.note)}</div>` : ""}
